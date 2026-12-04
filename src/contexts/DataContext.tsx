@@ -1,0 +1,765 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import {
+  enqueueMutation,
+  getHouseholdSnapshot,
+  getPendingMutations,
+  saveHouseholdSnapshot,
+  type SyncTable,
+} from '../lib/offlineDb';
+import { flushSyncQueue } from '../lib/syncEngine';
+import { useAuth } from './AuthContext';
+import type {
+  InventoryItem,
+  ItemPreset,
+  ShoppingListItem,
+  StorageArea,
+  StorageAreaType,
+  TodoHorizon,
+  TodoItem,
+  TodoPriority,
+} from '../types/database';
+
+export type SyncStatus = 'synced' | 'syncing' | 'offline' | 'error';
+
+export interface RestockEntry {
+  shoppingItemId: string;
+  action: 'restock' | 'clear_only';
+  inventoryItemId?: string | null;
+  targetStorageAreaId?: string | null;
+  name: string;
+  category: string;
+  quantity: number;
+  unit: string;
+  expiresOn?: string | null;
+  saveAsPreset?: boolean;
+}
+
+interface DataContextValue {
+  storageAreas: StorageArea[];
+  inventoryItems: InventoryItem[];
+  itemPresets: ItemPreset[];
+  shoppingListItems: ShoppingListItem[];
+  todoItems: TodoItem[];
+  loading: boolean;
+  isOnline: boolean;
+  pendingCount: number;
+  syncStatus: SyncStatus;
+  lastSyncError: string | null;
+  syncNow: () => Promise<void>;
+  addStorageArea: (input: { name: string; type: StorageAreaType; notes?: string }) => Promise<StorageArea>;
+  updateStorageArea: (id: string, patch: Partial<Pick<StorageArea, 'name' | 'type' | 'notes'>>) => Promise<void>;
+  deleteStorageArea: (id: string) => Promise<void>;
+  addInventoryItem: (input: {
+    storage_area_id: string;
+    name: string;
+    category: string;
+    quantity: number;
+    unit: string;
+    min_quantity?: number;
+    auto_restock?: boolean;
+    expires_on?: string | null;
+    barcode?: string | null;
+    notes?: string | null;
+  }) => Promise<InventoryItem>;
+  updateInventoryItem: (
+    id: string,
+    patch: Partial<Omit<InventoryItem, 'id' | 'household_id' | 'created_at'>>,
+  ) => Promise<void>;
+  deleteInventoryItem: (id: string) => Promise<void>;
+  savePreset: (input: {
+    name: string;
+    category: string;
+    default_unit: string;
+    default_min_quantity?: number;
+    default_storage_area_id?: string | null;
+  }) => Promise<void>;
+  deletePreset: (id: string) => Promise<void>;
+  addShoppingItem: (input: {
+    name: string;
+    category?: string;
+    quantity?: number;
+    unit?: string;
+    inventory_item_id?: string | null;
+    target_storage_area_id?: string | null;
+  }) => Promise<void>;
+  updateShoppingItem: (
+    id: string,
+    patch: Partial<
+      Pick<
+        ShoppingListItem,
+        'name' | 'category' | 'quantity' | 'unit' | 'target_storage_area_id' | 'is_checked'
+      >
+    >,
+  ) => Promise<void>;
+  toggleShoppingItem: (id: string, is_checked: boolean) => Promise<void>;
+  deleteShoppingItem: (id: string) => Promise<void>;
+  restockShoppingItems: (entries: RestockEntry[]) => Promise<number>;
+  addTodoItem: (input: {
+    title: string;
+    notes?: string | null;
+    horizon: TodoHorizon;
+    priority?: TodoPriority;
+    due_date?: string | null;
+    remind_at?: string | null;
+    is_personal?: boolean;
+  }) => Promise<TodoItem>;
+  updateTodoItem: (
+    id: string,
+    patch: Partial<Omit<TodoItem, 'id' | 'household_id' | 'created_by' | 'created_at'>>,
+  ) => Promise<void>;
+  toggleTodoItem: (id: string, is_completed: boolean) => Promise<void>;
+  deleteTodoItem: (id: string) => Promise<void>;
+}
+
+const DataContext = createContext<DataContextValue | null>(null);
+
+export function DataProvider({ children }: { children: ReactNode }) {
+  const { user, activeHousehold } = useAuth();
+  const householdId = activeHousehold?.id ?? null;
+
+  const [storageAreas, setStorageAreas] = useState<StorageArea[]>([]);
+  const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
+  const [itemPresets, setItemPresets] = useState<ItemPreset[]>([]);
+  const [shoppingListItems, setShoppingListItems] = useState<ShoppingListItem[]>([]);
+  const [todoItems, setTodoItems] = useState<TodoItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [syncing, setSyncing] = useState(false);
+  const [lastSyncError, setLastSyncError] = useState<string | null>(null);
+
+  const stateRef = useRef({
+    storageAreas,
+    inventoryItems,
+    itemPresets,
+    shoppingListItems,
+    todoItems,
+  });
+  stateRef.current = {
+    storageAreas,
+    inventoryItems,
+    itemPresets,
+    shoppingListItems,
+    todoItems,
+  };
+
+  const persistSnapshot = useCallback(
+    async (
+      hid: string,
+      next: {
+        storageAreas: StorageArea[];
+        inventoryItems: InventoryItem[];
+        itemPresets: ItemPreset[];
+        shoppingListItems: ShoppingListItem[];
+        todoItems: TodoItem[];
+      },
+    ) => {
+      await saveHouseholdSnapshot({
+        householdId: hid,
+        ...next,
+        updatedAt: new Date().toISOString(),
+      });
+    },
+    [],
+  );
+
+  const refreshPendingCount = useCallback(async (hid: string) => {
+    const pending = await getPendingMutations(hid);
+    setPendingCount(pending.length);
+  }, []);
+
+  const fetchFromSupabase = useCallback(
+    async (hid: string) => {
+      if (!isSupabaseConfigured || !navigator.onLine) return;
+
+      const [areasRes, itemsRes, presetsRes, shoppingRes, todosRes] = await Promise.all([
+        supabase
+          .from('storage_areas')
+          .select('*')
+          .eq('household_id', hid)
+          .order('sort_order', { ascending: true })
+          .order('created_at', { ascending: true }),
+        supabase
+          .from('inventory_items')
+          .select('*')
+          .eq('household_id', hid)
+          .order('name', { ascending: true }),
+        supabase
+          .from('item_presets')
+          .select('*')
+          .eq('household_id', hid)
+          .order('name', { ascending: true }),
+        supabase
+          .from('shopping_list_items')
+          .select('*')
+          .eq('household_id', hid)
+          .order('is_checked', { ascending: true })
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('todo_items')
+          .select('*')
+          .eq('household_id', hid)
+          .order('is_completed', { ascending: true })
+          .order('created_at', { ascending: false }),
+      ]);
+
+      if (areasRes.error || itemsRes.error || presetsRes.error || shoppingRes.error) {
+        return;
+      }
+
+      const next = {
+        storageAreas: (areasRes.data ?? []) as StorageArea[],
+        inventoryItems: (itemsRes.data ?? []) as InventoryItem[],
+        itemPresets: (presetsRes.data ?? []) as ItemPreset[],
+        shoppingListItems: (shoppingRes.data ?? []) as ShoppingListItem[],
+        todoItems: todosRes.error ? stateRef.current.todoItems : ((todosRes.data ?? []) as TodoItem[]),
+      };
+
+      setStorageAreas(next.storageAreas);
+      setInventoryItems(next.inventoryItems);
+      setItemPresets(next.itemPresets);
+      setShoppingListItems(next.shoppingListItems);
+      setTodoItems(next.todoItems);
+      await persistSnapshot(hid, next);
+    },
+    [persistSnapshot],
+  );
+
+  const syncNow = useCallback(async () => {
+    if (!householdId || !isSupabaseConfigured || !navigator.onLine) return;
+    setSyncing(true);
+    const result = await flushSyncQueue(householdId);
+    setLastSyncError(result.lastError);
+    await refreshPendingCount(householdId);
+    if (result.failedCount === 0) {
+      await fetchFromSupabase(householdId);
+    }
+    setSyncing(false);
+  }, [householdId, refreshPendingCount, fetchFromSupabase]);
+
+  useEffect(() => {
+    if (!householdId) {
+      setStorageAreas([]);
+      setInventoryItems([]);
+      setItemPresets([]);
+      setShoppingListItems([]);
+      setTodoItems([]);
+      setPendingCount(0);
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+
+    (async () => {
+      const snapshot = await getHouseholdSnapshot(householdId);
+      if (!cancelled && snapshot) {
+        setStorageAreas(snapshot.storageAreas);
+        setInventoryItems(snapshot.inventoryItems);
+        setItemPresets(snapshot.itemPresets);
+        setShoppingListItems(snapshot.shoppingListItems);
+        setTodoItems(snapshot.todoItems ?? []);
+      }
+      await refreshPendingCount(householdId);
+      if (!cancelled) setLoading(false);
+      await syncNow();
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [householdId, refreshPendingCount, syncNow]);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      void syncNow();
+    };
+    const handleOffline = () => setIsOnline(false);
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [syncNow]);
+
+  useEffect(() => {
+    if (!householdId || !isSupabaseConfigured || !isOnline) return;
+
+    const channel = supabase
+      .channel(`household-${householdId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'storage_areas', filter: `household_id=eq.${householdId}` },
+        () => void fetchFromSupabase(householdId),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'inventory_items', filter: `household_id=eq.${householdId}` },
+        () => void fetchFromSupabase(householdId),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'shopping_list_items', filter: `household_id=eq.${householdId}` },
+        () => void fetchFromSupabase(householdId),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'todo_items', filter: `household_id=eq.${householdId}` },
+        () => void fetchFromSupabase(householdId),
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [householdId, isOnline, fetchFromSupabase]);
+
+  const mutate = useCallback(
+    async (
+      table: SyncTable,
+      operation: 'upsert' | 'delete',
+      recordId: string,
+      payload?: Record<string, unknown>,
+    ) => {
+      if (!householdId) return;
+      if (isSupabaseConfigured && navigator.onLine) {
+        try {
+          if (operation === 'upsert' && payload) {
+            const { error } = await supabase.from(table).upsert(payload, { onConflict: 'id' });
+            if (!error) return;
+          } else if (operation === 'delete') {
+            const { error } = await supabase.from(table).delete().eq('id', recordId);
+            if (!error) return;
+          }
+        } catch {
+          // Fall through to offline queue on network failure
+        }
+      }
+
+      await enqueueMutation({
+        id: crypto.randomUUID(),
+        householdId,
+        table,
+        operation,
+        recordId,
+        payload,
+        createdAt: new Date().toISOString(),
+      });
+      await refreshPendingCount(householdId);
+    },
+    [householdId, refreshPendingCount],
+  );
+
+  const addStorageArea: DataContextValue['addStorageArea'] = useCallback(
+    async (input) => {
+      if (!householdId) throw new Error('No active household');
+      const now = new Date().toISOString();
+      const area: StorageArea = {
+        id: crypto.randomUUID(),
+        household_id: householdId,
+        name: input.name.trim(),
+        type: input.type,
+        notes: input.notes?.trim() || null,
+        sort_order: stateRef.current.storageAreas.length,
+        created_at: now,
+        updated_at: now,
+      };
+      const nextAreas = [...stateRef.current.storageAreas, area];
+      setStorageAreas(nextAreas);
+      await persistSnapshot(householdId, { ...stateRef.current, storageAreas: nextAreas });
+      await mutate('storage_areas', 'upsert', area.id, area as unknown as Record<string, unknown>);
+      return area;
+    },
+    [householdId, persistSnapshot, mutate],
+  );
+
+  const updateStorageArea: DataContextValue['updateStorageArea'] = useCallback(
+    async (id, patch) => {
+      if (!householdId) return;
+      const existing = stateRef.current.storageAreas.find((a) => a.id === id);
+      if (!existing) return;
+      const updated: StorageArea = {
+        ...existing,
+        ...patch,
+        updated_at: new Date().toISOString(),
+      };
+      const nextAreas = stateRef.current.storageAreas.map((a) => (a.id === id ? updated : a));
+      setStorageAreas(nextAreas);
+      await persistSnapshot(householdId, { ...stateRef.current, storageAreas: nextAreas });
+      await mutate('storage_areas', 'upsert', id, updated as unknown as Record<string, unknown>);
+    },
+    [householdId, persistSnapshot, mutate],
+  );
+
+  const deleteStorageArea: DataContextValue['deleteStorageArea'] = useCallback(
+    async (id) => {
+      if (!householdId) return;
+      const nextAreas = stateRef.current.storageAreas.filter((a) => a.id !== id);
+      const nextItems = stateRef.current.inventoryItems.filter((i) => i.storage_area_id !== id);
+      setStorageAreas(nextAreas);
+      setInventoryItems(nextItems);
+      await persistSnapshot(householdId, {
+        ...stateRef.current,
+        storageAreas: nextAreas,
+        inventoryItems: nextItems,
+      });
+      await mutate('storage_areas', 'delete', id);
+    },
+    [householdId, persistSnapshot, mutate],
+  );
+
+  const addInventoryItem: DataContextValue['addInventoryItem'] = useCallback(
+    async (input) => {
+      if (!householdId) throw new Error('No active household');
+      const now = new Date().toISOString();
+      const item: InventoryItem = {
+        id: crypto.randomUUID(),
+        household_id: householdId,
+        storage_area_id: input.storage_area_id,
+        name: input.name.trim(),
+        category: input.category || 'Other',
+        quantity: Math.max(0, input.quantity),
+        unit: input.unit || 'pcs',
+        min_quantity: input.auto_restock === false ? 0 : Math.max(0, input.min_quantity ?? 0),
+        auto_restock: input.auto_restock ?? true,
+        expires_on: input.expires_on || null,
+        barcode: input.barcode || null,
+        notes: input.notes?.trim() || null,
+        created_at: now,
+        updated_at: now,
+      };
+      const nextItems = [...stateRef.current.inventoryItems, item].sort((a, b) =>
+        a.name.localeCompare(b.name),
+      );
+      setInventoryItems(nextItems);
+      await persistSnapshot(householdId, { ...stateRef.current, inventoryItems: nextItems });
+      await mutate('inventory_items', 'upsert', item.id, item as unknown as Record<string, unknown>);
+      return item;
+    },
+    [householdId, persistSnapshot, mutate],
+  );
+
+  const updateInventoryItem: DataContextValue['updateInventoryItem'] = useCallback(
+    async (id, patch) => {
+      if (!householdId) return;
+      const existing = stateRef.current.inventoryItems.find((i) => i.id === id);
+      if (!existing) return;
+      const updated: InventoryItem = {
+        ...existing,
+        ...patch,
+        quantity: patch.quantity !== undefined ? Math.max(0, patch.quantity) : existing.quantity,
+        updated_at: new Date().toISOString(),
+      };
+      const nextItems = stateRef.current.inventoryItems.map((i) => (i.id === id ? updated : i));
+      setInventoryItems(nextItems);
+      await persistSnapshot(householdId, { ...stateRef.current, inventoryItems: nextItems });
+      await mutate('inventory_items', 'upsert', id, updated as unknown as Record<string, unknown>);
+    },
+    [householdId, persistSnapshot, mutate],
+  );
+
+  const deleteInventoryItem: DataContextValue['deleteInventoryItem'] = useCallback(
+    async (id) => {
+      if (!householdId) return;
+      const nextItems = stateRef.current.inventoryItems.filter((i) => i.id !== id);
+      setInventoryItems(nextItems);
+      await persistSnapshot(householdId, { ...stateRef.current, inventoryItems: nextItems });
+      await mutate('inventory_items', 'delete', id);
+    },
+    [householdId, persistSnapshot, mutate],
+  );
+
+  const savePreset: DataContextValue['savePreset'] = useCallback(
+    async (input) => {
+      if (!householdId) return;
+      const preset: ItemPreset = {
+        id: crypto.randomUUID(),
+        household_id: householdId,
+        name: input.name.trim(),
+        category: input.category || 'Other',
+        default_unit: input.default_unit || 'pcs',
+        default_min_quantity: Math.max(0, input.default_min_quantity ?? 1),
+        default_storage_area_id: input.default_storage_area_id ?? null,
+        created_at: new Date().toISOString(),
+      };
+      const nextPresets = [...stateRef.current.itemPresets, preset].sort((a, b) =>
+        a.name.localeCompare(b.name),
+      );
+      setItemPresets(nextPresets);
+      await persistSnapshot(householdId, { ...stateRef.current, itemPresets: nextPresets });
+      await mutate('item_presets', 'upsert', preset.id, preset as unknown as Record<string, unknown>);
+    },
+    [householdId, persistSnapshot, mutate],
+  );
+
+  const deletePreset: DataContextValue['deletePreset'] = useCallback(
+    async (id) => {
+      if (!householdId) return;
+      const nextPresets = stateRef.current.itemPresets.filter((p) => p.id !== id);
+      setItemPresets(nextPresets);
+      await persistSnapshot(householdId, { ...stateRef.current, itemPresets: nextPresets });
+      await mutate('item_presets', 'delete', id);
+    },
+    [householdId, persistSnapshot, mutate],
+  );
+
+  const addShoppingItem: DataContextValue['addShoppingItem'] = useCallback(
+    async (input) => {
+      if (!householdId) return;
+      const now = new Date().toISOString();
+      const item: ShoppingListItem = {
+        id: crypto.randomUUID(),
+        household_id: householdId,
+        inventory_item_id: input.inventory_item_id ?? null,
+        target_storage_area_id: input.target_storage_area_id ?? null,
+        name: input.name.trim(),
+        category: input.category || 'Other',
+        quantity: Math.max(1, input.quantity ?? 1),
+        unit: input.unit || 'pcs',
+        is_checked: false,
+        created_at: now,
+        updated_at: now,
+      };
+      const nextShopping = [item, ...stateRef.current.shoppingListItems];
+      setShoppingListItems(nextShopping);
+      await persistSnapshot(householdId, {
+        ...stateRef.current,
+        shoppingListItems: nextShopping,
+      });
+      await mutate(
+        'shopping_list_items',
+        'upsert',
+        item.id,
+        item as unknown as Record<string, unknown>,
+      );
+    },
+    [householdId, persistSnapshot, mutate],
+  );
+
+  const updateShoppingItem: DataContextValue['updateShoppingItem'] = useCallback(
+    async (id, patch) => {
+      if (!householdId) return;
+      const existing = stateRef.current.shoppingListItems.find((s) => s.id === id);
+      if (!existing) return;
+      const updated: ShoppingListItem = {
+        ...existing,
+        ...patch,
+        quantity: patch.quantity !== undefined ? Math.max(0.01, patch.quantity) : existing.quantity,
+        updated_at: new Date().toISOString(),
+      };
+      const nextShopping = stateRef.current.shoppingListItems.map((s) =>
+        s.id === id ? updated : s,
+      );
+      setShoppingListItems(nextShopping);
+      await persistSnapshot(householdId, {
+        ...stateRef.current,
+        shoppingListItems: nextShopping,
+      });
+      await mutate(
+        'shopping_list_items',
+        'upsert',
+        id,
+        updated as unknown as Record<string, unknown>,
+      );
+    },
+    [householdId, persistSnapshot, mutate],
+  );
+
+  const toggleShoppingItem: DataContextValue['toggleShoppingItem'] = useCallback(
+    async (id, is_checked) => {
+      await updateShoppingItem(id, { is_checked });
+    },
+    [updateShoppingItem],
+  );
+
+  const deleteShoppingItem: DataContextValue['deleteShoppingItem'] = useCallback(
+    async (id) => {
+      if (!householdId) return;
+      const nextShopping = stateRef.current.shoppingListItems.filter((s) => s.id !== id);
+      setShoppingListItems(nextShopping);
+      await persistSnapshot(householdId, {
+        ...stateRef.current,
+        shoppingListItems: nextShopping,
+      });
+      await mutate('shopping_list_items', 'delete', id);
+    },
+    [householdId, persistSnapshot, mutate],
+  );
+
+  const restockShoppingItems: DataContextValue['restockShoppingItems'] = useCallback(
+    async (entries) => {
+      if (!householdId || entries.length === 0) return 0;
+
+      let restocked = 0;
+      for (const entry of entries) {
+        if (entry.action === 'restock' && entry.targetStorageAreaId) {
+          const existingInv = entry.inventoryItemId
+            ? stateRef.current.inventoryItems.find((i) => i.id === entry.inventoryItemId)
+            : null;
+
+          if (existingInv && existingInv.storage_area_id === entry.targetStorageAreaId) {
+            await updateInventoryItem(existingInv.id, {
+              quantity: Number((existingInv.quantity + entry.quantity).toFixed(2)),
+              ...(entry.expiresOn ? { expires_on: entry.expiresOn } : {}),
+            });
+          } else {
+            await addInventoryItem({
+              storage_area_id: entry.targetStorageAreaId,
+              name: entry.name,
+              category: entry.category,
+              quantity: entry.quantity,
+              unit: entry.unit,
+              expires_on: entry.expiresOn || null,
+            });
+          }
+
+          if (entry.saveAsPreset) {
+            await savePreset({
+              name: entry.name,
+              category: entry.category,
+              default_unit: entry.unit,
+              default_min_quantity: 1,
+              default_storage_area_id: entry.targetStorageAreaId,
+            });
+          }
+          restocked += 1;
+        }
+        await deleteShoppingItem(entry.shoppingItemId);
+      }
+      return restocked;
+    },
+    [householdId, updateInventoryItem, addInventoryItem, savePreset, deleteShoppingItem],
+  );
+
+  const addTodoItem: DataContextValue['addTodoItem'] = useCallback(
+    async (input) => {
+      if (!householdId || !user) throw new Error('No active household or user');
+      const now = new Date().toISOString();
+      const item: TodoItem = {
+        id: crypto.randomUUID(),
+        household_id: householdId,
+        created_by: user.id,
+        title: input.title.trim(),
+        notes: input.notes?.trim() || null,
+        horizon: input.horizon,
+        priority: input.priority ?? 'medium',
+        due_date: input.due_date || null,
+        remind_at: input.remind_at || null,
+        is_personal: input.is_personal ?? true,
+        is_completed: false,
+        completed_at: null,
+        created_at: now,
+        updated_at: now,
+      };
+      const nextTodos = [item, ...stateRef.current.todoItems];
+      setTodoItems(nextTodos);
+      await persistSnapshot(householdId, { ...stateRef.current, todoItems: nextTodos });
+      await mutate('todo_items', 'upsert', item.id, item as unknown as Record<string, unknown>);
+      return item;
+    },
+    [householdId, user, persistSnapshot, mutate],
+  );
+
+  const updateTodoItem: DataContextValue['updateTodoItem'] = useCallback(
+    async (id, patch) => {
+      if (!householdId) return;
+      const existing = stateRef.current.todoItems.find((t) => t.id === id);
+      if (!existing) return;
+      const updated: TodoItem = {
+        ...existing,
+        ...patch,
+        updated_at: new Date().toISOString(),
+      };
+      const nextTodos = stateRef.current.todoItems.map((t) => (t.id === id ? updated : t));
+      setTodoItems(nextTodos);
+      await persistSnapshot(householdId, { ...stateRef.current, todoItems: nextTodos });
+      await mutate('todo_items', 'upsert', id, updated as unknown as Record<string, unknown>);
+    },
+    [householdId, persistSnapshot, mutate],
+  );
+
+  const toggleTodoItem: DataContextValue['toggleTodoItem'] = useCallback(
+    async (id, is_completed) => {
+      await updateTodoItem(id, {
+        is_completed,
+        completed_at: is_completed ? new Date().toISOString() : null,
+      });
+    },
+    [updateTodoItem],
+  );
+
+  const deleteTodoItem: DataContextValue['deleteTodoItem'] = useCallback(
+    async (id) => {
+      if (!householdId) return;
+      const nextTodos = stateRef.current.todoItems.filter((t) => t.id !== id);
+      setTodoItems(nextTodos);
+      await persistSnapshot(householdId, { ...stateRef.current, todoItems: nextTodos });
+      await mutate('todo_items', 'delete', id);
+    },
+    [householdId, persistSnapshot, mutate],
+  );
+
+  const syncStatus: SyncStatus = !isOnline
+    ? 'offline'
+    : syncing
+      ? 'syncing'
+      : lastSyncError
+        ? 'error'
+        : 'synced';
+
+  return (
+    <DataContext.Provider
+      value={{
+        storageAreas,
+        inventoryItems,
+        itemPresets,
+        shoppingListItems,
+        todoItems,
+        loading,
+        isOnline,
+        pendingCount,
+        syncStatus,
+        lastSyncError,
+        syncNow,
+        addStorageArea,
+        updateStorageArea,
+        deleteStorageArea,
+        addInventoryItem,
+        updateInventoryItem,
+        deleteInventoryItem,
+        savePreset,
+        deletePreset,
+        addShoppingItem,
+        updateShoppingItem,
+        toggleShoppingItem,
+        deleteShoppingItem,
+        restockShoppingItems,
+        addTodoItem,
+        updateTodoItem,
+        toggleTodoItem,
+        deleteTodoItem,
+      }}
+    >
+      {children}
+    </DataContext.Provider>
+  );
+}
+
+export function useData(): DataContextValue {
+  const ctx = useContext(DataContext);
+  if (!ctx) throw new Error('useData must be used inside DataProvider');
+  return ctx;
+}

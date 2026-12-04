@@ -1,0 +1,439 @@
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Calendar,
+  Check,
+  CheckSquare,
+  Clock,
+  Package,
+  Search,
+  ShoppingCart,
+} from 'lucide-react';
+import { getExpiryInfo, isLowStock } from '../lib/inventoryUtils';
+import { getDueDateInfo, sortTodos } from '../lib/todoUtils';
+import { useAuth } from '../contexts/AuthContext';
+import { useData } from '../contexts/DataContext';
+import { InventoryItemRow } from '../components/inventory/InventoryItemRow';
+import { AddItemModal } from '../components/inventory/AddItemModal';
+import type { InventoryItem } from '../types/database';
+
+export function DashboardPage() {
+  const { profile, activeHousehold, isOwner, preferences, canView, canEdit } = useAuth();
+  const {
+    storageAreas,
+    inventoryItems,
+    shoppingListItems,
+    todoItems,
+    toggleTodoItem,
+    loading,
+  } = useData();
+  const [search, setSearch] = useState('');
+  const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
+
+  const showInventory = preferences.visibleTabs.inventory && canView('inventory');
+  const showShopping = preferences.visibleTabs.shopping && canView('shopping');
+  const showTodos = preferences.visibleTabs.todos && canView('todos');
+
+  const areaNameMap = useMemo(
+    () => new Map(storageAreas.map((a) => [a.id, a.name])),
+    [storageAreas],
+  );
+
+  const expiringItems = useMemo(
+    () =>
+      inventoryItems.filter((i) => {
+        const exp = getExpiryInfo(i.expires_on);
+        return exp.status === 'expired' || exp.status === 'use_soon';
+      }),
+    [inventoryItems],
+  );
+
+  const lowStockItems = useMemo(
+    () => inventoryItems.filter((i) => isLowStock(i)),
+    [inventoryItems],
+  );
+
+  const openTodos = useMemo(
+    () => sortTodos(todoItems.filter((t) => !t.is_completed)),
+    [todoItems],
+  );
+
+  const immediateOpenCount = useMemo(
+    () => openTodos.filter((t) => t.horizon === 'immediate').length,
+    [openTodos],
+  );
+
+  const longTermOpenCount = useMemo(
+    () => openTodos.filter((t) => t.horizon === 'long_term').length,
+    [openTodos],
+  );
+
+  const overdueTodosCount = useMemo(
+    () =>
+      openTodos.filter((t) => {
+        const s = getDueDateInfo(t.due_date).status;
+        return s === 'overdue' || s === 'today';
+      }).length,
+    [openTodos],
+  );
+
+  const uncheckedShopping = useMemo(
+    () => shoppingListItems.filter((s) => !s.is_checked),
+    [shoppingListItems],
+  );
+  const checkedShoppingCount = shoppingListItems.length - uncheckedShopping.length;
+
+  const searchInventoryResults = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return [];
+    return inventoryItems.filter(
+      (i) => i.name.toLowerCase().includes(q) || i.category.toLowerCase().includes(q),
+    );
+  }, [inventoryItems, search]);
+
+  const searchTodoResults = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return [];
+    return todoItems.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) || (t.notes?.toLowerCase().includes(q) ?? false),
+    );
+  }, [todoItems, search]);
+
+  if (loading) {
+    return <p className="py-10 text-center text-sm text-slate-500">Loading your home…</p>;
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-2xl font-bold text-slate-900">
+            {isOwner
+              ? profile?.display_name
+                ? `Welcome back, ${profile.display_name}`
+                : 'Home Overview'
+              : activeHousehold?.name ?? 'Shared Space'}
+          </h1>
+          {!isOwner && (
+            <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-semibold text-sky-800">
+              Shared with you
+            </span>
+          )}
+        </div>
+        <p className="text-sm text-slate-500">
+          {isOwner
+            ? 'Summary of your life. Jump straight into any tab below or from the navbar.'
+            : 'Showing the sections shared with you in this space.'}
+        </p>
+      </div>
+
+      {/* Global Search */}
+      <div className="relative">
+        <Search className="pointer-events-none absolute top-3 left-3.5 h-4 w-4 text-slate-400" />
+        <input
+          type="search"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search across inventory items and tasks…"
+          className="w-full rounded-2xl border border-slate-200 bg-white py-2.5 pr-4 pl-10 text-sm shadow-2xs outline-none focus:border-slate-900"
+        />
+      </div>
+
+      {search.trim() ? (
+        <div className="space-y-5">
+          {showTodos && (
+            <section className="space-y-2">
+              <h2 className="text-sm font-semibold text-slate-700">
+                Tasks ({searchTodoResults.length})
+              </h2>
+              {searchTodoResults.length === 0 ? (
+                <p className="rounded-2xl border border-slate-200 bg-white p-4 text-center text-sm text-slate-500">
+                  No tasks matching "{search}".
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {searchTodoResults.map((task) => (
+                    <div
+                      key={task.id}
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => void toggleTodoItem(task.id, !task.is_completed)}
+                        className="flex flex-1 items-center gap-3 text-left"
+                      >
+                        <span
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
+                            task.is_completed
+                              ? 'border-emerald-600 bg-emerald-600 text-white'
+                              : 'border-slate-300'
+                          }`}
+                        >
+                          {task.is_completed && <Check className="h-3.5 w-3.5" />}
+                        </span>
+                        <span
+                          className={`text-sm font-semibold ${
+                            task.is_completed ? 'text-slate-400 line-through' : 'text-slate-900'
+                          }`}
+                        >
+                          {task.title}
+                        </span>
+                      </button>
+                      <Link to="/todos" className="text-xs font-semibold text-sky-700 hover:underline">
+                        Open
+                      </Link>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {showInventory && (
+            <section className="space-y-2">
+              <h2 className="text-sm font-semibold text-slate-700">
+                Inventory ({searchInventoryResults.length})
+              </h2>
+              {searchInventoryResults.length === 0 ? (
+                <p className="rounded-2xl border border-slate-200 bg-white p-4 text-center text-sm text-slate-500">
+                  No inventory items matching "{search}".
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {searchInventoryResults.map((item) => (
+                    <InventoryItemRow
+                      key={item.id}
+                      item={item}
+                      areaName={areaNameMap.get(item.storage_area_id)}
+                      onEdit={setEditingItem}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {/* Inventory Feature Summary Card */}
+          {showInventory && (
+            <section className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-100 text-sky-700">
+                      <Package className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900">Inventory</h2>
+                      <p className="text-xs text-slate-500">
+                        {storageAreas.length} storage area{storageAreas.length === 1 ? '' : 's'}
+                      </p>
+                    </div>
+                  </div>
+                  {!canEdit('inventory') && (
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                      View only
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-xl bg-slate-50 p-2.5">
+                    <p className="text-lg font-bold text-slate-900">{inventoryItems.length}</p>
+                    <p className="text-[11px] text-slate-500">Items</p>
+                  </div>
+                  <div
+                    className={`rounded-xl p-2.5 ${
+                      expiringItems.length > 0 ? 'bg-orange-50 text-orange-900' : 'bg-slate-50 text-slate-900'
+                    }`}
+                  >
+                    <p className="text-lg font-bold">{expiringItems.length}</p>
+                    <p className="text-[11px] opacity-75">Use Soon</p>
+                  </div>
+                  <div
+                    className={`rounded-xl p-2.5 ${
+                      lowStockItems.length > 0 ? 'bg-amber-50 text-amber-900' : 'bg-slate-50 text-slate-900'
+                    }`}
+                  >
+                    <p className="text-lg font-bold">{lowStockItems.length}</p>
+                    <p className="text-[11px] opacity-75">Low</p>
+                  </div>
+                </div>
+
+                {(expiringItems.length > 0 || lowStockItems.length > 0) && (
+                  <div className="space-y-1 text-xs">
+                    {expiringItems.length > 0 && (
+                      <p className="flex items-center gap-1.5 text-orange-800">
+                        <Clock className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">
+                          Expiring: {expiringItems.slice(0, 2).map((i) => i.name).join(', ')}
+                          {expiringItems.length > 2 ? ` +${expiringItems.length - 2}` : ''}
+                        </span>
+                      </p>
+                    )}
+                    {lowStockItems.length > 0 && (
+                      <p className="flex items-center gap-1.5 text-amber-800">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">
+                          Low stock: {lowStockItems.slice(0, 2).map((i) => i.name).join(', ')}
+                          {lowStockItems.length > 2 ? ` +${lowStockItems.length - 2}` : ''}
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <Link
+                to="/inventory"
+                className="mt-5 flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                Open Inventory
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </section>
+          )}
+
+          {/* To-Do List Feature Summary Card */}
+          {showTodos && (
+            <section className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700">
+                      <CheckSquare className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900">To-Do List</h2>
+                      <p className="text-xs text-slate-500">
+                        {openTodos.length} open task{openTodos.length === 1 ? '' : 's'}
+                      </p>
+                    </div>
+                  </div>
+                  {!canEdit('todos') && (
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                      View only
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-xl bg-slate-50 p-2.5">
+                    <p className="text-lg font-bold text-slate-900">{immediateOpenCount}</p>
+                    <p className="text-[11px] text-slate-500">Immediate</p>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 p-2.5">
+                    <p className="text-lg font-bold text-slate-900">{longTermOpenCount}</p>
+                    <p className="text-[11px] text-slate-500">Long-Term</p>
+                  </div>
+                  <div
+                    className={`rounded-xl p-2.5 ${
+                      overdueTodosCount > 0 ? 'bg-rose-50 text-rose-900' : 'bg-slate-50 text-slate-900'
+                    }`}
+                  >
+                    <p className="text-lg font-bold">{overdueTodosCount}</p>
+                    <p className="text-[11px] opacity-75">Due / Late</p>
+                  </div>
+                </div>
+
+                {openTodos.length > 0 && (
+                  <ul className="space-y-1.5 text-xs">
+                    {openTodos.slice(0, 3).map((task) => {
+                      const due = getDueDateInfo(task.due_date);
+                      return (
+                        <li key={task.id} className="flex items-center justify-between gap-2 text-slate-700">
+                          <span className="truncate font-medium">• {task.title}</span>
+                          {due.label && (
+                            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-slate-500">
+                              <Calendar className="h-3 w-3" />
+                              {due.label}
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+
+              <Link
+                to="/todos"
+                className="mt-5 flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                Open To-Do List
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </section>
+          )}
+
+          {/* Shopping List Feature Summary Card */}
+          {showShopping && (
+            <section className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+                      <ShoppingCart className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900">Shopping List</h2>
+                      <p className="text-xs text-slate-500">
+                        {uncheckedShopping.length} item{uncheckedShopping.length === 1 ? '' : 's'} to buy
+                      </p>
+                    </div>
+                  </div>
+                  {!canEdit('shopping') && (
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                      View only
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 text-center">
+                  <div className="rounded-xl bg-slate-50 p-2.5">
+                    <p className="text-lg font-bold text-slate-900">{uncheckedShopping.length}</p>
+                    <p className="text-[11px] text-slate-500">To Buy</p>
+                  </div>
+                  <div className="rounded-xl bg-emerald-50 p-2.5 text-emerald-900">
+                    <p className="text-lg font-bold">{checkedShoppingCount}</p>
+                    <p className="text-[11px] opacity-75">Checked</p>
+                  </div>
+                </div>
+
+                {uncheckedShopping.length > 0 && (
+                  <ul className="space-y-1 text-xs text-slate-700">
+                    {uncheckedShopping.slice(0, 3).map((item) => (
+                      <li key={item.id} className="truncate font-medium">
+                        • {item.name}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <Link
+                to="/shopping"
+                className="mt-5 flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                Open Shopping List
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </section>
+          )}
+        </div>
+      )}
+
+      {editingItem && (
+        <AddItemModal
+          defaultStorageAreaId={editingItem.storage_area_id}
+          initialItem={editingItem}
+          onClose={() => setEditingItem(null)}
+        />
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,193 @@
+import { useState, type FormEvent } from 'react';
+import { Sparkles, X } from 'lucide-react';
+import { ITEM_CATEGORIES, ITEM_UNITS } from '../../lib/inventoryUtils';
+import { useData } from '../../contexts/DataContext';
+import type { ShoppingListItem } from '../../types/database';
+
+interface ShoppingItemModalProps {
+  initial?: ShoppingListItem | null;
+  onClose: () => void;
+}
+
+export function ShoppingItemModal({ initial, onClose }: ShoppingItemModalProps) {
+  const { storageAreas, itemPresets, addShoppingItem, updateShoppingItem } = useData();
+
+  const [name, setName] = useState(initial?.name ?? '');
+  const [category, setCategory] = useState(initial?.category ?? 'Other');
+  const [quantity, setQuantity] = useState(initial ? String(initial.quantity) : '1');
+  const [unit, setUnit] = useState(initial?.unit ?? 'pcs');
+  const [targetAreaId, setTargetAreaId] = useState(initial?.target_storage_area_id ?? '');
+  const [saving, setSaving] = useState(false);
+
+  const handleApplyPreset = (presetId: string) => {
+    const preset = itemPresets.find((p) => p.id === presetId);
+    if (!preset) return;
+    setName(preset.name);
+    setCategory(preset.category);
+    setUnit(preset.default_unit);
+    setTargetAreaId(preset.default_storage_area_id ?? '');
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    setSaving(true);
+    const parsedQty = Math.max(0.01, Number(quantity) || 1);
+
+    if (initial) {
+      await updateShoppingItem(initial.id, {
+        name: name.trim(),
+        category,
+        quantity: parsedQty,
+        unit,
+        target_storage_area_id: targetAreaId || null,
+      });
+    } else {
+      await addShoppingItem({
+        name: name.trim(),
+        category,
+        quantity: parsedQty,
+        unit,
+        target_storage_area_id: targetAreaId || null,
+      });
+    }
+
+    setSaving(false);
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4">
+      <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-white p-5 shadow-xl sm:rounded-2xl">
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-lg font-bold text-slate-900">
+            {initial ? 'Edit Shopping Item' : 'Add Shopping Item'}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {!initial && itemPresets.length > 0 && (
+          <div className="mb-4">
+            <p className="mb-1.5 flex items-center gap-1 text-xs font-medium text-slate-500">
+              <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+              Saved Presets
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {itemPresets.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => handleApplyPreset(p.id)}
+                  className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700 hover:border-slate-400 hover:bg-slate-100"
+                >
+                  {p.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label className="mb-1 block text-sm font-medium text-slate-700">Item Name</label>
+            <input
+              type="text"
+              required
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Whole Milk, Chicken Breast"
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-slate-900"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-slate-700">Quantity</label>
+              <input
+                type="number"
+                step="any"
+                min="0.01"
+                required
+                value={quantity}
+                onChange={(e) => setQuantity(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-slate-700">Unit / Size</label>
+              <select
+                value={unit}
+                onChange={(e) => setUnit(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
+              >
+                {ITEM_UNITS.map((u) => (
+                  <option key={u} value={u}>
+                    {u}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-slate-700">Category</label>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
+              >
+                {ITEM_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-slate-700">
+                Default Storage
+              </label>
+              <select
+                value={targetAreaId}
+                onChange={(e) => setTargetAreaId(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
+              >
+                <option value="">Ask on restock</option>
+                {storageAreas.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-xl bg-slate-900 px-5 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              {saving ? 'Saving…' : initial ? 'Save Changes' : 'Add to List'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
