@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { ArrowDown, ArrowUp, Plus, Trash2, X } from 'lucide-react';
+import { useRef, useState, type FormEvent } from 'react';
+import { ArrowDown, ArrowUp, CornerLeftUp, Plus, Redo2, Trash2, Undo2, X } from 'lucide-react';
 import { RECIPE_CATEGORIES, type ParsedRecipeDraft } from '../../lib/recipeParser';
 import { useData } from '../../contexts/DataContext';
 import type { Recipe, RecipeIngredient, RecipeStep } from '../../types/database';
@@ -55,13 +55,87 @@ export function RecipeEditorModal({
     return seed.length > 0 ? seed : [{ id: crypto.randomUUID(), text: '' }];
   });
 
+  interface EditorSnapshot {
+    title: string;
+    description: string;
+    category: string;
+    servings: string;
+    prepMinutes: string;
+    cookMinutes: string;
+    source: string;
+    ingredients: RecipeIngredient[];
+    steps: RecipeStep[];
+  }
+
+  const [history, setHistory] = useState<EditorSnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<EditorSnapshot[]>([]);
+  const lastTextSnapAtRef = useRef(0);
   const [saving, setSaving] = useState(false);
 
+  const captureSnapshot = (): EditorSnapshot => ({
+    title,
+    description,
+    category,
+    servings,
+    prepMinutes,
+    cookMinutes,
+    source,
+    ingredients: ingredients.map((i) => ({ ...i })),
+    steps: steps.map((s) => ({ ...s })),
+  });
+
+  const applySnapshot = (snap: EditorSnapshot) => {
+    setTitle(snap.title);
+    setDescription(snap.description);
+    setCategory(snap.category);
+    setServings(snap.servings);
+    setPrepMinutes(snap.prepMinutes);
+    setCookMinutes(snap.cookMinutes);
+    setSource(snap.source);
+    setIngredients(snap.ingredients);
+    setSteps(snap.steps);
+    lastTextSnapAtRef.current = 0;
+  };
+
+  const pushHistory = () => {
+    lastTextSnapAtRef.current = 0;
+    setRedoStack([]);
+    setHistory((prev) => [...prev.slice(-39), captureSnapshot()]);
+  };
+
+  /** Groups rapid typing into a single undo step (~700ms window). */
+  const pushTextHistory = () => {
+    const now = Date.now();
+    if (now - lastTextSnapAtRef.current > 700) {
+      setRedoStack([]);
+      setHistory((prev) => [...prev.slice(-39), captureSnapshot()]);
+    }
+    lastTextSnapAtRef.current = now;
+  };
+
+  const handleUndo = () => {
+    if (history.length === 0) return;
+    const previous = history[history.length - 1];
+    setRedoStack((prev) => [...prev.slice(-39), captureSnapshot()]);
+    applySnapshot(previous);
+    setHistory((prev) => prev.slice(0, -1));
+  };
+
+  const handleRedo = () => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setHistory((prev) => [...prev.slice(-39), captureSnapshot()]);
+    applySnapshot(next);
+    setRedoStack((prev) => prev.slice(0, -1));
+  };
+
   const updateIngredient = (idx: number, patch: Partial<RecipeIngredient>) => {
+    pushTextHistory();
     setIngredients((prev) => prev.map((ing, i) => (i === idx ? { ...ing, ...patch } : ing)));
   };
 
   const addIngredientRow = () => {
+    pushHistory();
     setIngredients((prev) => [
       ...prev,
       { id: crypto.randomUUID(), name: '', quantity: null, unit: '' },
@@ -69,29 +143,47 @@ export function RecipeEditorModal({
   };
 
   const removeIngredientRow = (idx: number) => {
+    pushHistory();
     setIngredients((prev) => prev.filter((_, i) => i !== idx));
   };
 
   const updateStep = (idx: number, text: string) => {
+    pushTextHistory();
     setSteps((prev) => prev.map((s, i) => (i === idx ? { ...s, text } : s)));
   };
 
   const addStepRow = () => {
+    pushHistory();
     setSteps((prev) => [...prev, { id: crypto.randomUUID(), text: '' }]);
   };
 
   const removeStepRow = (idx: number) => {
+    pushHistory();
     setSteps((prev) => prev.filter((_, i) => i !== idx));
   };
 
   const moveStep = (idx: number, direction: -1 | 1) => {
     const target = idx + direction;
     if (target < 0 || target >= steps.length) return;
+    pushHistory();
     setSteps((prev) => {
       const next = [...prev];
       const [moved] = next.splice(idx, 1);
       next.splice(target, 0, moved);
       return next;
+    });
+  };
+
+  const mergeStepUp = (idx: number) => {
+    if (idx <= 0 || idx >= steps.length) return;
+    pushHistory();
+    setSteps((prev) => {
+      const above = prev[idx - 1];
+      const current = prev[idx];
+      const mergedText = [above.text.trim(), current.text.trim()].filter(Boolean).join(' ');
+      return prev
+        .map((s, i) => (i === idx - 1 ? { ...s, text: mergedText } : s))
+        .filter((_, i) => i !== idx);
     });
   };
 
@@ -149,13 +241,35 @@ export function RecipeEditorModal({
                 ? 'Review Imported Recipe'
                 : 'New Recipe'}
           </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={history.length === 0}
+              title="Undo"
+              className="flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-35"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Undo</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={redoStack.length === 0}
+              title="Redo"
+              className="flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-35"
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Redo</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
@@ -168,7 +282,10 @@ export function RecipeEditorModal({
                   required
                   autoFocus
                   value={title}
-                  onChange={(e) => setTitle(e.target.value)}
+                  onChange={(e) => {
+                    pushTextHistory();
+                    setTitle(e.target.value);
+                  }}
                   placeholder="e.g. Creamy Garlic Pasta"
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none focus:border-slate-900"
                 />
@@ -177,7 +294,10 @@ export function RecipeEditorModal({
                 <label className="mb-1 block text-xs font-medium text-slate-600">Category</label>
                 <select
                   value={category}
-                  onChange={(e) => setCategory(e.target.value)}
+                  onChange={(e) => {
+                    pushHistory();
+                    setCategory(e.target.value);
+                  }}
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 >
                   {RECIPE_CATEGORIES.map((c) => (
@@ -197,7 +317,10 @@ export function RecipeEditorModal({
                   min="1"
                   required
                   value={servings}
-                  onChange={(e) => setServings(e.target.value)}
+                  onChange={(e) => {
+                    pushTextHistory();
+                    setServings(e.target.value);
+                  }}
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
@@ -207,7 +330,10 @@ export function RecipeEditorModal({
                   type="number"
                   min="0"
                   value={prepMinutes}
-                  onChange={(e) => setPrepMinutes(e.target.value)}
+                  onChange={(e) => {
+                    pushTextHistory();
+                    setPrepMinutes(e.target.value);
+                  }}
                   placeholder="15"
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
@@ -218,7 +344,10 @@ export function RecipeEditorModal({
                   type="number"
                   min="0"
                   value={cookMinutes}
-                  onChange={(e) => setCookMinutes(e.target.value)}
+                  onChange={(e) => {
+                    pushTextHistory();
+                    setCookMinutes(e.target.value);
+                  }}
                   placeholder="25"
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
@@ -233,7 +362,10 @@ export function RecipeEditorModal({
                 <input
                   type="text"
                   value={description}
-                  onChange={(e) => setDescription(e.target.value)}
+                  onChange={(e) => {
+                    pushTextHistory();
+                    setDescription(e.target.value);
+                  }}
                   placeholder="Quick weeknight favourite…"
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
@@ -245,7 +377,10 @@ export function RecipeEditorModal({
                 <input
                   type="text"
                   value={source}
-                  onChange={(e) => setSource(e.target.value)}
+                  onChange={(e) => {
+                    pushTextHistory();
+                    setSource(e.target.value);
+                  }}
                   placeholder="e.g. BBC Good Food / Mum's cookbook"
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
@@ -340,6 +475,7 @@ export function RecipeEditorModal({
                         onClick={() => moveStep(idx, -1)}
                         disabled={idx === 0}
                         aria-label="Move step up"
+                        title="Move step up"
                         className="rounded p-1 text-slate-400 hover:bg-slate-100 disabled:opacity-30"
                       >
                         <ArrowUp className="h-3.5 w-3.5" />
@@ -349,10 +485,22 @@ export function RecipeEditorModal({
                         onClick={() => moveStep(idx, 1)}
                         disabled={idx === steps.length - 1}
                         aria-label="Move step down"
+                        title="Move step down"
                         className="rounded p-1 text-slate-400 hover:bg-slate-100 disabled:opacity-30"
                       >
                         <ArrowDown className="h-3.5 w-3.5" />
                       </button>
+                      {idx > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => mergeStepUp(idx)}
+                          aria-label={`Merge step ${idx + 1} into step ${idx}`}
+                          title={`Merge into step ${idx}`}
+                          className="rounded p-1 text-sky-600 hover:bg-sky-50"
+                        >
+                          <CornerLeftUp className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
                     <button
                       type="button"

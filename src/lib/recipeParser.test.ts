@@ -59,6 +59,27 @@ describe('parseRecipeText', () => {
     expect(parsed.steps).toHaveLength(2);
     expect(parsed.steps[0].text).toContain('Whisk the flour');
   });
+
+  it('groups standalone "Step 1" headers and wrapped multi-line step text cleanly', () => {
+    const raw = `
+      Quick Stir Fry
+
+      Ingredients:
+      - 200g noodles
+
+      Step 1
+      do the first bit of prep
+      and chop the vegetables finely
+
+      Step 2
+      cook it all up in a hot wok
+      until tender
+    `;
+    const parsed = parseRecipeText(raw);
+    expect(parsed.steps).toHaveLength(2);
+    expect(parsed.steps[0].text).toBe('do the first bit of prep and chop the vegetables finely');
+    expect(parsed.steps[1].text).toBe('cook it all up in a hot wok until tender');
+  });
 });
 
 describe('scaling and inventory matching', () => {

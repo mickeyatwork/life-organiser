@@ -201,16 +201,29 @@ function looksLikeIngredient(line: string): boolean {
   return trimmed.length <= 55 && /^\d/.test(trimmed) && !/^\d+[.)]\s+[A-Z]/.test(trimmed);
 }
 
+function isStandaloneStepMarker(line: string): boolean {
+  return /^(?:step\s*\d+\s*[:.)-]?|\d+[.)])$/i.test(line.trim());
+}
+
+function stripInlineStepPrefix(line: string): { matched: boolean; text: string } {
+  const match = line.match(/^(?:step\s*\d+\s*[:.)-]\s*|\d+[.):-]\s+)(.+)$/i);
+  if (!match) return { matched: false, text: line };
+  return { matched: true, text: match[1].trim() };
+}
+
+function joinWrappedLine(prev: string, next: string): string {
+  if (prev.endsWith('-') && /^[a-z]/.test(next)) {
+    return `${prev.slice(0, -1)}${next}`;
+  }
+  return `${prev} ${next}`;
+}
+
 /**
  * Parses pasted or OCR-extracted recipe text into structured title, timings,
  * ingredients, and ordered method steps.
  */
 export function parseRecipeText(rawText: string): ParsedRecipeDraft {
-  const rawLines = rawText
-    .replace(/\r\n/g, '\n')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0);
+  const rawLines = rawText.replace(/\r\n/g, '\n').split('\n');
 
   let title = '';
   let servings = 2;
@@ -222,19 +235,42 @@ export function parseRecipeText(rawText: string): ParsedRecipeDraft {
   const metaLines: string[] = [];
 
   let section: 'header' | 'ingredients' | 'method' = 'header';
+  let currentStep = '';
+  let awaitingStepBody = false;
 
-  for (const line of rawLines) {
+  const flushCurrentStep = () => {
+    const trimmed = currentStep.trim();
+    if (trimmed) {
+      stepLines.push(trimmed);
+    }
+    currentStep = '';
+  };
+
+  for (const rawLine of rawLines) {
+    const line = rawLine.trim();
+
+    // Blank line: flushes the active step paragraph (unless we just saw a "Step 1" header)
+    if (!line) {
+      if (section === 'method' && !awaitingStepBody) {
+        flushCurrentStep();
+      }
+      continue;
+    }
+
     if (isIngredientsHeader(line)) {
+      flushCurrentStep();
       section = 'ingredients';
       continue;
     }
     if (isMethodHeader(line)) {
+      flushCurrentStep();
       section = 'method';
       continue;
     }
 
     // Metadata extraction (servings, prep time, cook time)
-    const servesMatch = line.match(/(?:serves|servings|yield)\s*:?\s*(\d+)/i) || line.match(/^(\d+)\s*servings?$/i);
+    const servesMatch =
+      line.match(/(?:serves|servings|yield)\s*:?\s*(\d+)/i) || line.match(/^(\d+)\s*servings?$/i);
     if (servesMatch && section === 'header') {
       servings = Math.max(1, Number(servesMatch[1]));
       continue;
@@ -257,23 +293,51 @@ export function parseRecipeText(rawText: string): ParsedRecipeDraft {
     }
 
     if (section === 'ingredients') {
-      ingredientLines.push(line);
+      if (isStandaloneStepMarker(line)) {
+        section = 'method';
+        flushCurrentStep();
+        awaitingStepBody = true;
+      } else {
+        ingredientLines.push(line);
+      }
     } else if (section === 'method') {
-      stepLines.push(line.replace(/^(?:step\s*)?\d+[.):-]\s*/i, '').trim());
+      if (isStandaloneStepMarker(line)) {
+        flushCurrentStep();
+        awaitingStepBody = true;
+        continue;
+      }
+
+      const inline = stripInlineStepPrefix(line);
+      if (inline.matched) {
+        flushCurrentStep();
+        currentStep = inline.text;
+        awaitingStepBody = false;
+      } else if (awaitingStepBody || !currentStep) {
+        currentStep = line;
+        awaitingStepBody = false;
+      } else {
+        currentStep = joinWrappedLine(currentStep, line);
+      }
     } else {
       if (!title) {
         title = line.replace(/^#+\s*/, '');
+      } else if (isStandaloneStepMarker(line)) {
+        section = 'method';
+        awaitingStepBody = true;
       } else if (looksLikeIngredient(line)) {
         section = 'ingredients';
         ingredientLines.push(line);
-      } else if (/^(?:step\s*)?\d+[.)]\s+/i.test(line)) {
+      } else if (stripInlineStepPrefix(line).matched) {
         section = 'method';
-        stepLines.push(line.replace(/^(?:step\s*)?\d+[.):-]\s*/i, '').trim());
+        currentStep = stripInlineStepPrefix(line).text;
+        awaitingStepBody = false;
       } else {
         metaLines.push(line);
       }
     }
   }
+
+  flushCurrentStep();
 
   // Fallback if no explicit Method header was found: long non-ingredient lines become steps
   if (stepLines.length === 0 && metaLines.length > 0) {
