@@ -1,26 +1,29 @@
 export type StorageAreaType = 'fridge' | 'freezer' | 'cupboard' | 'pantry' | 'other';
 export type TodoHorizon = 'immediate' | 'long_term';
 export type TodoPriority = 'low' | 'medium' | 'high';
-export type NavTabKey = 'overview' | 'inventory' | 'shopping' | 'todos';
-export type FeatureKey = 'inventory' | 'shopping' | 'todos';
+export type NavTabKey = 'overview' | 'inventory' | 'shopping' | 'todos' | 'recipes';
+export type FeatureKey = 'inventory' | 'shopping' | 'todos' | 'recipes';
 export type FeatureAccessLevel = 'none' | 'view' | 'edit';
 
 export interface FeaturePermissions {
   inventory: FeatureAccessLevel;
   shopping: FeatureAccessLevel;
   todos: FeatureAccessLevel;
+  recipes: FeatureAccessLevel;
 }
 
 export const EMPTY_FEATURE_PERMISSIONS: FeaturePermissions = {
   inventory: 'none',
   shopping: 'none',
   todos: 'none',
+  recipes: 'none',
 };
 
 export const FULL_FEATURE_PERMISSIONS: FeaturePermissions = {
   inventory: 'edit',
   shopping: 'edit',
   todos: 'edit',
+  recipes: 'edit',
 };
 
 export interface VisibleTabsPreferences {
@@ -28,6 +31,7 @@ export interface VisibleTabsPreferences {
   inventory: boolean;
   shopping: boolean;
   todos: boolean;
+  recipes: boolean;
 }
 
 export interface UserPreferences {
@@ -41,6 +45,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
     inventory: true,
     shopping: true,
     todos: true,
+    recipes: true,
   },
   notificationsEnabled: false,
 };
@@ -145,6 +150,36 @@ export interface TodoItem {
   is_personal: boolean;
   is_completed: boolean;
   completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RecipeIngredient {
+  id: string;
+  name: string;
+  quantity: number | null;
+  unit: string;
+  notes?: string;
+}
+
+export interface RecipeStep {
+  id: string;
+  text: string;
+}
+
+export interface Recipe {
+  id: string;
+  household_id: string;
+  created_by: string | null;
+  title: string;
+  description: string | null;
+  category: string;
+  servings: number;
+  prep_minutes: number | null;
+  cook_minutes: number | null;
+  source: string | null;
+  ingredients: RecipeIngredient[];
+  steps: RecipeStep[];
   created_at: string;
   updated_at: string;
 }

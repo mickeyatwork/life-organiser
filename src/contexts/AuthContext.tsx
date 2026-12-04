@@ -60,6 +60,7 @@ function normalizePreferences(raw?: Partial<UserPreferences> | null): UserPrefer
       inventory: raw?.visibleTabs?.inventory ?? DEFAULT_USER_PREFERENCES.visibleTabs.inventory,
       shopping: raw?.visibleTabs?.shopping ?? DEFAULT_USER_PREFERENCES.visibleTabs.shopping,
       todos: raw?.visibleTabs?.todos ?? DEFAULT_USER_PREFERENCES.visibleTabs.todos,
+      recipes: raw?.visibleTabs?.recipes ?? DEFAULT_USER_PREFERENCES.visibleTabs.recipes,
     },
     notificationsEnabled: raw?.notificationsEnabled ?? DEFAULT_USER_PREFERENCES.notificationsEnabled,
   };

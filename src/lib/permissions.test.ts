@@ -13,6 +13,7 @@ describe('permissions helpers', () => {
     inventory: 'view',
     shopping: 'edit',
     todos: 'none',
+    recipes: 'view',
   };
 
   it('grants owners full view and edit access regardless of permissions object', () => {
@@ -22,6 +23,7 @@ describe('permissions helpers', () => {
       inventory: 'edit',
       shopping: 'edit',
       todos: 'edit',
+      recipes: 'edit',
     });
   });
 
@@ -43,6 +45,7 @@ describe('permissions helpers', () => {
       inventory: 'view',
       shopping: 'none',
       todos: 'none',
+      recipes: 'none',
     });
   });
 });

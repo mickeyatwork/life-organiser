@@ -10,6 +10,8 @@ import { InventoryPage } from './pages/inventory/InventoryPage';
 import { StorageAreaPage } from './pages/inventory/StorageAreaPage';
 import { ShoppingListPage } from './pages/shopping/ShoppingListPage';
 import { TodosPage } from './pages/todos/TodosPage';
+import { RecipesPage } from './pages/recipes/RecipesPage';
+import { RecipeDetailPage } from './pages/recipes/RecipeDetailPage';
 import { SettingsPage } from './pages/settings/SettingsPage';
 import type { ReactNode } from 'react';
 
@@ -52,6 +54,8 @@ export function App() {
               <Route path="/inventory/:areaId" element={<StorageAreaPage />} />
               <Route path="/shopping" element={<ShoppingListPage />} />
               <Route path="/todos" element={<TodosPage />} />
+              <Route path="/recipes" element={<RecipesPage />} />
+              <Route path="/recipes/:recipeId" element={<RecipeDetailPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/invite/:code" element={<InvitePage />} />
             </Route>

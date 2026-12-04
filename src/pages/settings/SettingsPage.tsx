@@ -30,12 +30,14 @@ const TAB_OPTIONS: { key: Exclude<NavTabKey, 'overview'>; label: string; descrip
   { key: 'inventory', label: 'Inventory', description: 'Fridges, freezers, and cupboards' },
   { key: 'shopping', label: 'Shopping List', description: 'Groceries linked to low-stock items' },
   { key: 'todos', label: 'To-Do List', description: 'Immediate and long-term tasks' },
+  { key: 'recipes', label: 'Recipes', description: 'Saved meals, ingredients & cooking methods' },
 ];
 
 const FEATURE_LABELS: { key: FeatureKey; label: string }[] = [
   { key: 'inventory', label: 'Inventory' },
   { key: 'shopping', label: 'Shopping' },
   { key: 'todos', label: 'Shared To-Dos' },
+  { key: 'recipes', label: 'Recipes' },
 ];
 
 export function SettingsPage() {
@@ -571,7 +573,7 @@ export function SettingsPage() {
                     </div>
 
                     {isOwner && m.role !== 'owner' && (
-                      <div className="grid grid-cols-3 gap-2">
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                         {FEATURE_LABELS.map((f) => (
                           <div key={f.key}>
                             <label className="mb-0.5 block text-[11px] font-medium text-slate-500">

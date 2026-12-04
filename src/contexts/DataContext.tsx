@@ -20,6 +20,9 @@ import { useAuth } from './AuthContext';
 import type {
   InventoryItem,
   ItemPreset,
+  Recipe,
+  RecipeIngredient,
+  RecipeStep,
   ShoppingListItem,
   StorageArea,
   StorageAreaType,
@@ -49,6 +52,7 @@ interface DataContextValue {
   itemPresets: ItemPreset[];
   shoppingListItems: ShoppingListItem[];
   todoItems: TodoItem[];
+  recipes: Recipe[];
   loading: boolean;
   isOnline: boolean;
   pendingCount: number;
@@ -118,6 +122,22 @@ interface DataContextValue {
   ) => Promise<void>;
   toggleTodoItem: (id: string, is_completed: boolean) => Promise<void>;
   deleteTodoItem: (id: string) => Promise<void>;
+  addRecipe: (input: {
+    title: string;
+    description?: string | null;
+    category: string;
+    servings: number;
+    prep_minutes?: number | null;
+    cook_minutes?: number | null;
+    source?: string | null;
+    ingredients: RecipeIngredient[];
+    steps: RecipeStep[];
+  }) => Promise<Recipe>;
+  updateRecipe: (
+    id: string,
+    patch: Partial<Omit<Recipe, 'id' | 'household_id' | 'created_by' | 'created_at'>>,
+  ) => Promise<void>;
+  deleteRecipe: (id: string) => Promise<void>;
 }
 
 const DataContext = createContext<DataContextValue | null>(null);
@@ -131,6 +151,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [itemPresets, setItemPresets] = useState<ItemPreset[]>([]);
   const [shoppingListItems, setShoppingListItems] = useState<ShoppingListItem[]>([]);
   const [todoItems, setTodoItems] = useState<TodoItem[]>([]);
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [loading, setLoading] = useState(true);
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [pendingCount, setPendingCount] = useState(0);
@@ -143,6 +164,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     itemPresets,
     shoppingListItems,
     todoItems,
+    recipes,
   });
   stateRef.current = {
     storageAreas,
@@ -150,6 +172,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     itemPresets,
     shoppingListItems,
     todoItems,
+    recipes,
   };
 
   const persistSnapshot = useCallback(
@@ -161,6 +184,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         itemPresets: ItemPreset[];
         shoppingListItems: ShoppingListItem[];
         todoItems: TodoItem[];
+        recipes: Recipe[];
       },
     ) => {
       await saveHouseholdSnapshot({
@@ -181,7 +205,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     async (hid: string) => {
       if (!isSupabaseConfigured || !navigator.onLine) return;
 
-      const [areasRes, itemsRes, presetsRes, shoppingRes, todosRes] = await Promise.all([
+      const [areasRes, itemsRes, presetsRes, shoppingRes, todosRes, recipesRes] = await Promise.all([
         supabase
           .from('storage_areas')
           .select('*')
@@ -210,6 +234,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
           .eq('household_id', hid)
           .order('is_completed', { ascending: true })
           .order('created_at', { ascending: false }),
+        supabase
+          .from('recipes')
+          .select('*')
+          .eq('household_id', hid)
+          .order('updated_at', { ascending: false }),
       ]);
 
       if (areasRes.error || itemsRes.error || presetsRes.error || shoppingRes.error) {
@@ -222,6 +251,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         itemPresets: (presetsRes.data ?? []) as ItemPreset[],
         shoppingListItems: (shoppingRes.data ?? []) as ShoppingListItem[],
         todoItems: todosRes.error ? stateRef.current.todoItems : ((todosRes.data ?? []) as TodoItem[]),
+        recipes: recipesRes.error ? stateRef.current.recipes : ((recipesRes.data ?? []) as Recipe[]),
       };
 
       setStorageAreas(next.storageAreas);
@@ -229,6 +259,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setItemPresets(next.itemPresets);
       setShoppingListItems(next.shoppingListItems);
       setTodoItems(next.todoItems);
+      setRecipes(next.recipes);
       await persistSnapshot(hid, next);
     },
     [persistSnapshot],
@@ -253,6 +284,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setItemPresets([]);
       setShoppingListItems([]);
       setTodoItems([]);
+      setRecipes([]);
       setPendingCount(0);
       setLoading(false);
       return;
@@ -269,6 +301,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         setItemPresets(snapshot.itemPresets);
         setShoppingListItems(snapshot.shoppingListItems);
         setTodoItems(snapshot.todoItems ?? []);
+        setRecipes(snapshot.recipes ?? []);
       }
       await refreshPendingCount(householdId);
       if (!cancelled) setLoading(false);
@@ -318,6 +351,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'todo_items', filter: `household_id=eq.${householdId}` },
+        () => void fetchFromSupabase(householdId),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'recipes', filter: `household_id=eq.${householdId}` },
         () => void fetchFromSupabase(householdId),
       )
       .subscribe();
@@ -712,6 +750,64 @@ export function DataProvider({ children }: { children: ReactNode }) {
     [householdId, persistSnapshot, mutate],
   );
 
+  const addRecipe: DataContextValue['addRecipe'] = useCallback(
+    async (input) => {
+      if (!householdId) throw new Error('No active household');
+      const now = new Date().toISOString();
+      const recipe: Recipe = {
+        id: crypto.randomUUID(),
+        household_id: householdId,
+        created_by: user?.id ?? null,
+        title: input.title.trim(),
+        description: input.description?.trim() || null,
+        category: input.category || 'Dinner',
+        servings: Math.max(1, input.servings || 2),
+        prep_minutes: input.prep_minutes ?? null,
+        cook_minutes: input.cook_minutes ?? null,
+        source: input.source?.trim() || null,
+        ingredients: input.ingredients,
+        steps: input.steps,
+        created_at: now,
+        updated_at: now,
+      };
+      const nextRecipes = [recipe, ...stateRef.current.recipes];
+      setRecipes(nextRecipes);
+      await persistSnapshot(householdId, { ...stateRef.current, recipes: nextRecipes });
+      await mutate('recipes', 'upsert', recipe.id, recipe as unknown as Record<string, unknown>);
+      return recipe;
+    },
+    [householdId, user, persistSnapshot, mutate],
+  );
+
+  const updateRecipe: DataContextValue['updateRecipe'] = useCallback(
+    async (id, patch) => {
+      if (!householdId) return;
+      const existing = stateRef.current.recipes.find((r) => r.id === id);
+      if (!existing) return;
+      const updated: Recipe = {
+        ...existing,
+        ...patch,
+        updated_at: new Date().toISOString(),
+      };
+      const nextRecipes = stateRef.current.recipes.map((r) => (r.id === id ? updated : r));
+      setRecipes(nextRecipes);
+      await persistSnapshot(householdId, { ...stateRef.current, recipes: nextRecipes });
+      await mutate('recipes', 'upsert', id, updated as unknown as Record<string, unknown>);
+    },
+    [householdId, persistSnapshot, mutate],
+  );
+
+  const deleteRecipe: DataContextValue['deleteRecipe'] = useCallback(
+    async (id) => {
+      if (!householdId) return;
+      const nextRecipes = stateRef.current.recipes.filter((r) => r.id !== id);
+      setRecipes(nextRecipes);
+      await persistSnapshot(householdId, { ...stateRef.current, recipes: nextRecipes });
+      await mutate('recipes', 'delete', id);
+    },
+    [householdId, persistSnapshot, mutate],
+  );
+
   const syncStatus: SyncStatus = !isOnline
     ? 'offline'
     : syncing
@@ -728,6 +824,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         itemPresets,
         shoppingListItems,
         todoItems,
+        recipes,
         loading,
         isOnline,
         pendingCount,
@@ -751,6 +848,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
         updateTodoItem,
         toggleTodoItem,
         deleteTodoItem,
+        addRecipe,
+        updateRecipe,
+        deleteRecipe,
       }}
     >
       {children}

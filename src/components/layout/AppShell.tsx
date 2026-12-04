@@ -1,6 +1,7 @@
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
+  BookOpen,
   CheckSquare,
   Cloud,
   CloudOff,
@@ -25,6 +26,7 @@ const FEATURE_TABS: {
   { key: 'inventory', to: '/inventory', label: 'Inventory', icon: Package },
   { key: 'shopping', to: '/shopping', label: 'Shopping', icon: ShoppingCart },
   { key: 'todos', to: '/todos', label: 'To-Do', icon: CheckSquare },
+  { key: 'recipes', to: '/recipes', label: 'Recipes', icon: BookOpen },
 ];
 
 export function AppShell() {
