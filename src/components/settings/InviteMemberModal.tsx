@@ -20,6 +20,7 @@ const FEATURES: { key: FeatureKey; label: string; description: string }[] = [
   { key: 'inventory', label: 'Inventory', description: 'Storage areas, items & presets' },
   { key: 'shopping', label: 'Shopping List', description: 'Shared shopping & restocking' },
   { key: 'todos', label: 'Shared To-Dos', description: 'Tasks explicitly marked as shared' },
+  { key: 'recipes', label: 'Recipes', description: 'Shared recipes, ingredients & methods' },
 ];
 
 const LEVELS: { value: FeatureAccessLevel; label: string }[] = [

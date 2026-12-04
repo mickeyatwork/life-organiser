@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest';
+import {
+  formatIngredient,
+  matchIngredientInInventory,
+  parseIngredientLine,
+  parseRecipeText,
+  scaleIngredientQuantity,
+} from './recipeParser';
+import type { InventoryItem } from '../types/database';
+
+describe('parseIngredientLine', () => {
+  it('parses compact metric quantities and notes', () => {
+    const ing = parseIngredientLine('200g plain flour, sifted');
+    expect(ing.quantity).toBe(200);
+    expect(ing.unit).toBe('g');
+    expect(ing.name).toBe('plain flour');
+    expect(ing.notes).toBe('sifted');
+  });
+
+  it('parses fractions and spaced units', () => {
+    const ing = parseIngredientLine('- 1 1/2 tbsp olive oil');
+    expect(ing.quantity).toBe(1.5);
+    expect(ing.unit).toBe('tbsp');
+    expect(ing.name).toBe('olive oil');
+  });
+
+  it('parses unicode fractions', () => {
+    const ing = parseIngredientLine('½ tsp salt');
+    expect(ing.quantity).toBe(0.5);
+    expect(ing.unit).toBe('tsp');
+    expect(ing.name).toBe('salt');
+  });
+});
+
+describe('parseRecipeText', () => {
+  it('organises a full pasted recipe with headers and timings', () => {
+    const raw = `
+      Simple Pancakes
+      Serves 4
+      Prep: 10 mins
+      Cook: 15 mins
+
+      Ingredients:
+      - 200g plain flour
+      - 2 eggs
+      - 300ml milk
+
+      Method:
+      1. Whisk the flour, eggs, and milk together until smooth.
+      2. Heat a pan and cook each pancake for 2 minutes per side.
+    `;
+    const parsed = parseRecipeText(raw);
+    expect(parsed.title).toBe('Simple Pancakes');
+    expect(parsed.servings).toBe(4);
+    expect(parsed.prep_minutes).toBe(10);
+    expect(parsed.cook_minutes).toBe(15);
+    expect(parsed.ingredients).toHaveLength(3);
+    expect(parsed.ingredients[0]).toMatchObject({ quantity: 200, unit: 'g', name: 'plain flour' });
+    expect(parsed.steps).toHaveLength(2);
+    expect(parsed.steps[0].text).toContain('Whisk the flour');
+  });
+});
+
+describe('scaling and inventory matching', () => {
+  it('scales ingredient quantities cleanly', () => {
+    expect(scaleIngredientQuantity(200, 2, 4)).toBe(400);
+    expect(scaleIngredientQuantity(1, 2, 1)).toBe(0.5);
+    expect(
+      formatIngredient({ id: '1', name: 'milk', quantity: 200, unit: 'ml' }, 2, 4),
+    ).toBe('400 ml milk');
+  });
+
+  it('matches in-stock inventory items by name', () => {
+    const inv: InventoryItem[] = [
+      {
+        id: 'inv-1',
+        household_id: 'hh-1',
+        storage_area_id: 'area-1',
+        name: 'Whole Milk',
+        category: 'Dairy & Eggs',
+        quantity: 2,
+        unit: 'L',
+        min_quantity: 1,
+        expires_on: null,
+        barcode: null,
+        notes: null,
+        created_at: '',
+        updated_at: '',
+      },
+    ];
+    expect(matchIngredientInInventory('milk', inv)?.id).toBe('inv-1');
+    expect(matchIngredientInInventory('butter', inv)).toBeNull();
+  });
+});

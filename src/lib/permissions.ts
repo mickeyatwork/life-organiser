@@ -18,6 +18,7 @@ export function normalizePermissions(
     inventory: isValidLevel(raw?.inventory) ? raw.inventory : fallback.inventory,
     shopping: isValidLevel(raw?.shopping) ? raw.shopping : fallback.shopping,
     todos: isValidLevel(raw?.todos) ? raw.todos : fallback.todos,
+    recipes: isValidLevel(raw?.recipes) ? raw.recipes : fallback.recipes,
   };
 }
 
@@ -44,7 +45,8 @@ export function hasAnySharedFeature(permissions: FeaturePermissions): boolean {
   return (
     permissions.inventory !== 'none' ||
     permissions.shopping !== 'none' ||
-    permissions.todos !== 'none'
+    permissions.todos !== 'none' ||
+    permissions.recipes !== 'none'
   );
 }
 
@@ -57,5 +59,6 @@ export function getEffectivePermissions(
     inventory: 'edit',
     shopping: 'edit',
     todos: 'none',
+    recipes: 'edit',
   });
 }

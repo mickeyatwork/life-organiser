@@ -73,10 +73,22 @@ describe('sortTodos and filterTodos', () => {
 describe('visible tabs helpers', () => {
   it('picks the first visible route and counts enabled tabs', () => {
     expect(
-      getFirstVisibleRoute({ overview: false, inventory: false, shopping: false, todos: true }),
+      getFirstVisibleRoute({
+        overview: false,
+        inventory: false,
+        shopping: false,
+        todos: true,
+        recipes: false,
+      }),
     ).toBe('/todos');
     expect(
-      countVisibleTabs({ overview: true, inventory: true, shopping: false, todos: true }),
-    ).toBe(3);
+      countVisibleTabs({
+        overview: true,
+        inventory: true,
+        shopping: false,
+        todos: true,
+        recipes: true,
+      }),
+    ).toBe(4);
   });
 });

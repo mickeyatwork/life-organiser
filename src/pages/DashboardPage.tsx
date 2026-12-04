@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
+  BookOpen,
   Calendar,
   Check,
   CheckSquare,
@@ -26,6 +27,7 @@ export function DashboardPage() {
     inventoryItems,
     shoppingListItems,
     todoItems,
+    recipes,
     toggleTodoItem,
     loading,
   } = useData();
@@ -35,6 +37,7 @@ export function DashboardPage() {
   const showInventory = preferences.visibleTabs.inventory && canView('inventory');
   const showShopping = preferences.visibleTabs.shopping && canView('shopping');
   const showTodos = preferences.visibleTabs.todos && canView('todos');
+  const showRecipes = preferences.visibleTabs.recipes && canView('recipes');
 
   const areaNameMap = useMemo(
     () => new Map(storageAreas.map((a) => [a.id, a.name])),
@@ -420,6 +423,58 @@ export function DashboardPage() {
                 className="mt-5 flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
               >
                 Open Shopping List
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </section>
+          )}
+
+          {/* Recipes Feature Summary Card */}
+          {showRecipes && (
+            <section className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+                      <BookOpen className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900">Recipes</h2>
+                      <p className="text-xs text-slate-500">
+                        {recipes.length} saved recipe{recipes.length === 1 ? '' : 's'}
+                      </p>
+                    </div>
+                  </div>
+                  {!canEdit('recipes') && (
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                      View only
+                    </span>
+                  )}
+                </div>
+
+                {recipes.length > 0 && (
+                  <ul className="space-y-1.5 text-xs text-slate-700">
+                    {recipes.slice(0, 3).map((recipe) => (
+                      <li key={recipe.id} className="flex items-center justify-between gap-2">
+                        <Link
+                          to={`/recipes/${recipe.id}`}
+                          className="truncate font-medium hover:text-sky-700 hover:underline"
+                        >
+                          • {recipe.title}
+                        </Link>
+                        <span className="shrink-0 text-[11px] text-slate-400">
+                          {recipe.category}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <Link
+                to="/recipes"
+                className="mt-5 flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                Open Recipes
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </section>
