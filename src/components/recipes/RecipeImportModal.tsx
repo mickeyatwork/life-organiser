@@ -59,6 +59,7 @@ export function RecipeImportModal({ onClose, onParsed }: RecipeImportModalProps)
 
   // OCR progress / feedback
   const [extracting, setExtracting] = useState(false);
+  const [extractStatus, setExtractStatus] = useState('');
   const [progress, setProgress] = useState(0);
   const [extractBanner, setExtractBanner] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -230,43 +231,80 @@ export function RecipeImportModal({ onClose, onParsed }: RecipeImportModalProps)
     }
   };
 
-  const handleRunOcr = async () => {
-    if (!activeImage) return;
+  const runOcrForTargets = async (targetIndices: number[]) => {
+    if (targetIndices.length === 0) return;
     setError(null);
     setExtractBanner(null);
     setExtracting(true);
     setProgress(0);
+
+    const extractedParts: string[] = [];
+    const succeededIndices = new Set<number>();
+
     try {
-      const processed = await preprocessImageForOcr(activeImage.file, {
-        rotationDeg: activeImage.rotation,
-        enhanceContrast,
-        crop: activeCrop,
-      });
-      const text = await extractTextFromImage(
-        processed,
-        (pct) => setProgress(pct),
-        { isCropped: hasCrop },
-      );
-      if (!text) {
+      for (let step = 0; step < targetIndices.length; step++) {
+        const idx = targetIndices[step];
+        const img = images[idx];
+        if (!img) continue;
+
+        const hasImgCrop = Boolean(
+          img.crop && img.crop.width >= MIN_CROP_SIZE && img.crop.height >= MIN_CROP_SIZE,
+        );
+        setExtractStatus(
+          targetIndices.length > 1
+            ? `Reading Photo ${idx + 1} of ${images.length} (${hasImgCrop ? 'selection' : 'full photo'})…`
+            : `Reading text from ${hasImgCrop ? 'selected region' : 'full photo'}…`,
+        );
+        setProgress(0);
+
+        const processed = await preprocessImageForOcr(img.file, {
+          rotationDeg: img.rotation,
+          enhanceContrast,
+          crop: hasImgCrop ? img.crop : null,
+        });
+        const text = await extractTextFromImage(
+          processed,
+          (pct) => setProgress(pct),
+          { isCropped: hasImgCrop },
+        );
+
+        if (text) {
+          extractedParts.push(text);
+          succeededIndices.add(idx);
+        }
+      }
+
+      if (extractedParts.length === 0) {
         setError(
-          'No readable text was detected in that area. Try adjusting your selection or rotating.',
+          'No readable text was detected. Try adjusting your selection or rotating the photo.',
         );
       } else {
-        setRawText((prev) => (prev.trim() ? `${prev.trim()}\n\n${text}` : text));
+        const combined = extractedParts.join('\n\n');
+        setRawText((prev) => (prev.trim() ? `${prev.trim()}\n\n${combined}` : combined));
         setImages((prev) =>
           prev.map((img, i) =>
-            i === activeIndex ? { ...img, extractedCount: img.extractedCount + 1 } : img,
+            succeededIndices.has(i) ? { ...img, extractedCount: img.extractedCount + 1 } : img,
           ),
         );
         setExtractBanner(
-          'Extracted text added! Adjust the selection, switch photos to append more, or review & organise.',
+          succeededIndices.size > 1
+            ? `Extracted text from ${succeededIndices.size} photos! Review text or click Organise Recipe.`
+            : 'Extracted text added! Scan another region/photo or click Organise Recipe.',
         );
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Image text extraction failed.');
     } finally {
       setExtracting(false);
+      setExtractStatus('');
     }
+  };
+
+  const handleExtractActive = () => void runOcrForTargets([activeIndex]);
+
+  const handleExtractAll = () => {
+    const indices = images.map((_, i) => i);
+    void runOcrForTargets(indices);
   };
 
   const handleOrganise = () => {
@@ -536,9 +574,7 @@ export function RecipeImportModal({ onClose, onParsed }: RecipeImportModalProps)
                   {extracting && (
                     <div className="space-y-1">
                       <div className="flex justify-between text-xs font-medium text-slate-600">
-                        <span>
-                          Reading text from {hasCrop ? 'selected region' : 'full image'}…
-                        </span>
+                        <span>{extractStatus || 'Reading text…'}</span>
                         <span>{progress}%</span>
                       </div>
                       <div className="h-2 overflow-hidden rounded-full bg-slate-200">
@@ -572,19 +608,43 @@ export function RecipeImportModal({ onClose, onParsed }: RecipeImportModalProps)
             </button>
 
             {mode === 'image' && activeImage && (
-              <button
-                type="button"
-                disabled={extracting}
-                onClick={() => void handleRunOcr()}
-                className="flex items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-40"
-              >
-                <Sparkles className="h-4 w-4" />
-                {extracting
-                  ? 'Extracting…'
-                  : hasCrop
-                    ? 'Extract Selection'
-                    : 'Extract Full Photo'}
-              </button>
+              <>
+                {images.length > 1 ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={extracting}
+                      onClick={handleExtractActive}
+                      className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100 disabled:opacity-40"
+                    >
+                      This Photo Only
+                    </button>
+                    <button
+                      type="button"
+                      disabled={extracting}
+                      onClick={handleExtractAll}
+                      className="flex items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-40"
+                    >
+                      <Sparkles className="h-4 w-4" />
+                      {extracting ? 'Extracting…' : `Extract All (${images.length})`}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={extracting}
+                    onClick={handleExtractActive}
+                    className="flex items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-40"
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    {extracting
+                      ? 'Extracting…'
+                      : hasCrop
+                        ? 'Extract Selection'
+                        : 'Extract Full Photo'}
+                  </button>
+                )}
+              </>
             )}
 
             {(mode === 'text' || rawText.trim().length > 0) && (
