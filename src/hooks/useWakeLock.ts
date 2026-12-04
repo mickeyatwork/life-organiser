@@ -1,35 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-interface WakeLockSentinelLike {
-  released: boolean;
-  release: () => Promise<void>;
-  addEventListener: (type: 'release', listener: () => void) => void;
-}
-
-interface NavigatorWithWakeLock extends Navigator {
-  wakeLock?: {
-    request: (type: 'screen') => Promise<WakeLockSentinelLike>;
-  };
-}
-
 /**
  * Uses the Screen Wake Lock API to keep the device display awake while cooking.
  * Automatically re-acquires when returning to the tab and releases on unmount.
  */
 export function useWakeLock() {
   const supported =
-    typeof navigator !== 'undefined' &&
-    Boolean((navigator as NavigatorWithWakeLock).wakeLock?.request);
+    typeof navigator !== 'undefined' && 'wakeLock' in navigator && Boolean(navigator.wakeLock);
 
   const [enabled, setEnabled] = useState(false);
   const [active, setActive] = useState(false);
-  const sentinelRef = useRef<WakeLockSentinelLike | null>(null);
+  const sentinelRef = useRef<WakeLockSentinel | null>(null);
 
   const acquire = useCallback(async () => {
-    const nav = navigator as NavigatorWithWakeLock;
-    if (!nav.wakeLock?.request) return;
+    if (typeof navigator === 'undefined' || !navigator.wakeLock) return;
     try {
-      const sentinel = await nav.wakeLock.request('screen');
+      const sentinel = await navigator.wakeLock.request('screen');
       sentinelRef.current = sentinel;
       setActive(true);
       sentinel.addEventListener('release', () => {
