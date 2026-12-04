@@ -8,6 +8,7 @@ import {
   Pencil,
   Plus,
   ShoppingCart,
+  Sun,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -18,6 +19,7 @@ import {
 } from '../../lib/recipeParser';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
+import { useWakeLock } from '../../hooks/useWakeLock';
 import { RecipeEditorModal } from '../../components/recipes/RecipeEditorModal';
 
 export function RecipeDetailPage() {
@@ -27,6 +29,7 @@ export function RecipeDetailPage() {
   const canEditRecipes = canEdit('recipes');
   const canEditShopping = canEdit('shopping');
   const { recipes, inventoryItems, deleteRecipe, addShoppingItem } = useData();
+  const wakeLock = useWakeLock();
 
   const recipe = recipes.find((r) => r.id === recipeId);
   const [servings, setServings] = useState<number | null>(null);
@@ -115,26 +118,43 @@ export function RecipeDetailPage() {
           </div>
         </div>
 
-        {canEditRecipes && (
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {wakeLock.supported && (
             <button
               type="button"
-              onClick={() => setEditing(true)}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              onClick={wakeLock.toggle}
+              aria-pressed={wakeLock.enabled}
+              className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                wakeLock.enabled
+                  ? 'border-amber-300 bg-amber-100 text-amber-900'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
             >
-              <Pencil className="h-3.5 w-3.5" />
-              Edit
+              <Sun className="h-3.5 w-3.5" />
+              {wakeLock.enabled ? 'Screen On' : 'Keep Screen On'}
             </button>
-            <button
-              type="button"
-              onClick={() => void handleDelete()}
-              aria-label="Delete recipe"
-              className="rounded-xl border border-rose-200 bg-rose-50 p-2 text-rose-700 hover:bg-rose-100"
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
-          </div>
-        )}
+          )}
+          {canEditRecipes && (
+            <>
+              <button
+                type="button"
+                onClick={() => setEditing(true)}
+                className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                Edit
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDelete()}
+                aria-label="Delete recipe"
+                className="rounded-xl border border-rose-200 bg-rose-50 p-2 text-rose-700 hover:bg-rose-100"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {notice && (
