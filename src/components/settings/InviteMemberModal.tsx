@@ -69,7 +69,10 @@ export function InviteMemberModal({
     }
   };
 
-  const inviteUrl = inviteCode ? `${window.location.origin}/invite/${inviteCode}` : '';
+  const baseUrl = import.meta.env.BASE_URL.endsWith('/')
+    ? import.meta.env.BASE_URL
+    : `${import.meta.env.BASE_URL}/`;
+  const inviteUrl = inviteCode ? `${window.location.origin}${baseUrl}invite/${inviteCode}` : '';
 
   const handleCopy = async () => {
     if (!inviteUrl) return;
