@@ -65,10 +65,56 @@ export async function renderRotatedPreview(file: File, rotationDeg = 0): Promise
 }
 
 /**
+ * Cleans common Tesseract OCR artifacts from cookbook photos & screenshots:
+ * - Fixes temperatures like "180©" -> "180°C"
+ * - Converts leading circular-bullet/icon misreads (©, ®, ¢, §, |) into "- "
+ * - Removes stray non-recipe symbols and symbol-only noise lines
+ */
+export function cleanOcrText(raw: string): string {
+  const rawLines = raw.replace(/\r\n/g, '\n').split('\n');
+  const cleaned: string[] = [];
+
+  for (const line of rawLines) {
+    let s = line.trim();
+    if (!s) {
+      if (cleaned.length > 0 && cleaned[cleaned.length - 1] !== '') {
+        cleaned.push('');
+      }
+      continue;
+    }
+
+    // Fix oven temperatures misread as copyright/registered symbol (e.g. "180©" -> "180°C")
+    s = s.replace(/\b(\d{2,3})\s*[©®](?=\s|$|[.,;)])/g, '$1°C');
+    s = s.replace(/\b(\d{2,3})\s*[°º]\s*([CFcf])\b/g, (_m, deg: string, unit: string) => {
+      return `${deg}°${unit.toUpperCase()}`;
+    });
+
+    // Convert leading bullet/checkbox/icon misreads into a clean dash bullet
+    s = s.replace(/^[©®™¢§•○◦▪▫|]+\s+/, '- ');
+
+    // Remove remaining stray OCR symbols that don't appear in recipes
+    s = s.replace(/[©®™§¢¬~|_]+/g, ' ');
+
+    // Collapse repeated horizontal spaces
+    s = s.replace(/\s{2,}/g, ' ').trim();
+
+    // Drop pure-punctuation/symbol noise lines (no letters or numbers)
+    if (!/[a-zA-Z0-9]/.test(s)) continue;
+
+    // Drop isolated single-character noise lines (e.g. stray "l" or "I" from a border)
+    if (s.length === 1 && !/\d/.test(s)) continue;
+
+    cleaned.push(s);
+  }
+
+  return cleaned.join('\n').trim();
+}
+
+/**
  * Pre-processes a recipe photo or screenshot on an offscreen canvas:
  * - Resizes oversized photos to keep OCR fast
  * - Applies optional 90-degree rotations
- * - Optionally crops to a normalized region selected by the user
+ * - Optionally crops to a normalized region selected by the user and upscales small crops
  * - Optionally converts to grayscale with contrast stretch for clearer printed text
  */
 export async function preprocessImageForOcr(
@@ -81,7 +127,7 @@ export async function preprocessImageForOcr(
 ): Promise<Blob> {
   const { rotationDeg = 0, enhanceContrast = false, crop = null } = options;
   const img = await loadImageElement(file);
-  const rotated = drawRotatedToCanvas(img, rotationDeg, 2000);
+  const rotated = drawRotatedToCanvas(img, rotationDeg, 2200);
 
   let workingCanvas = rotated;
 
@@ -91,12 +137,19 @@ export async function preprocessImageForOcr(
     const sw = Math.max(1, Math.min(rotated.width - sx, Math.round(crop.width * rotated.width)));
     const sh = Math.max(1, Math.min(rotated.height - sy, Math.round(crop.height * rotated.height)));
 
+    // Upscale small cropped regions so Tesseract sees larger, sharper glyphs (~30px+)
+    const upscale = sw < 1100 ? Math.min(2, 2200 / Math.max(sw, sh)) : 1;
+    const outW = Math.round(sw * upscale);
+    const outH = Math.round(sh * upscale);
+
     const cropped = document.createElement('canvas');
-    cropped.width = sw;
-    cropped.height = sh;
+    cropped.width = outW;
+    cropped.height = outH;
     const cCtx = cropped.getContext('2d');
     if (!cCtx) throw new Error('Canvas 2D context unavailable');
-    cCtx.drawImage(rotated, sx, sy, sw, sh, 0, 0, sw, sh);
+    cCtx.imageSmoothingEnabled = true;
+    cCtx.imageSmoothingQuality = 'high';
+    cCtx.drawImage(rotated, sx, sy, sw, sh, 0, 0, outW, outH);
     workingCanvas = cropped;
   }
 
@@ -126,13 +179,14 @@ export async function preprocessImageForOcr(
 }
 
 /**
- * Lazily loads tesseract.js only when needed and extracts English text from an image blob.
+ * Lazily loads tesseract.js only when needed and extracts cleaned English text from an image blob.
  */
 export async function extractTextFromImage(
   image: Blob,
   onProgress?: (percent: number) => void,
+  options: { isCropped?: boolean } = {},
 ): Promise<string> {
-  const { createWorker } = await import('tesseract.js');
+  const { createWorker, PSM } = await import('tesseract.js');
   const worker = await createWorker('eng', 1, {
     logger: (m) => {
       if (m.status === 'recognizing text' && typeof m.progress === 'number') {
@@ -142,8 +196,11 @@ export async function extractTextFromImage(
   });
 
   try {
+    await worker.setParameters({
+      tessedit_pageseg_mode: options.isCropped ? PSM.SINGLE_BLOCK : PSM.AUTO,
+    });
     const { data } = await worker.recognize(image);
-    return data.text.trim();
+    return cleanOcrText(data.text);
   } finally {
     await worker.terminate();
   }
