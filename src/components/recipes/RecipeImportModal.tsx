@@ -28,22 +28,33 @@ interface QueuedImage {
   id: string;
   file: File;
   rotation: number;
+  crop: NormalizedCropRect | null;
   extractedCount: number;
 }
+
+type DragInteraction =
+  | { kind: 'draw'; startX: number; startY: number }
+  | { kind: 'move'; startX: number; startY: number; initial: NormalizedCropRect }
+  | {
+      kind: 'resize';
+      corner: 'nw' | 'ne' | 'sw' | 'se';
+      initial: NormalizedCropRect;
+    };
+
+const MIN_CROP_SIZE = 0.04;
 
 export function RecipeImportModal({ onClose, onParsed }: RecipeImportModalProps) {
   const [mode, setMode] = useState<'text' | 'image'>('text');
   const [rawText, setRawText] = useState('');
 
-  // Multi-image state
+  // Multi-image state (each photo remembers its own rotation & crop selection)
   const [images, setImages] = useState<QueuedImage[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [enhanceContrast, setEnhanceContrast] = useState(false);
 
-  // Interactive crop state (normalized 0..1)
-  const [crop, setCrop] = useState<NormalizedCropRect | null>(null);
-  const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
+  // Interactive crop drag state
+  const [drag, setDrag] = useState<DragInteraction | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
 
   // OCR progress / feedback
@@ -53,16 +64,17 @@ export function RecipeImportModal({ onClose, onParsed }: RecipeImportModalProps)
   const [error, setError] = useState<string | null>(null);
 
   const activeImage = images[activeIndex] ?? null;
+  const activeCrop = activeImage?.crop ?? null;
+  const activeFile = activeImage?.file ?? null;
+  const activeRotation = activeImage?.rotation ?? 0;
 
   useEffect(() => {
-    if (!activeImage) {
+    if (!activeFile) {
       setPreviewUrl(null);
-      setCrop(null);
       return;
     }
     let cancelled = false;
-    setCrop(null);
-    renderRotatedPreview(activeImage.file, activeImage.rotation)
+    renderRotatedPreview(activeFile, activeRotation)
       .then((url) => {
         if (!cancelled) setPreviewUrl(url);
       })
@@ -72,7 +84,13 @@ export function RecipeImportModal({ onClose, onParsed }: RecipeImportModalProps)
     return () => {
       cancelled = true;
     };
-  }, [activeImage]);
+  }, [activeFile, activeRotation]);
+
+  const setActiveCrop = (nextCrop: NormalizedCropRect | null) => {
+    setImages((prev) =>
+      prev.map((img, i) => (i === activeIndex ? { ...img, crop: nextCrop } : img)),
+    );
+  };
 
   const handleFilesSelected = (e: ChangeEvent<HTMLInputElement>) => {
     const fileList = Array.from(e.target.files ?? []);
@@ -82,12 +100,13 @@ export function RecipeImportModal({ onClose, onParsed }: RecipeImportModalProps)
       id: crypto.randomUUID(),
       file,
       rotation: 0,
+      crop: null,
       extractedCount: 0,
     }));
 
     setImages((prev) => {
       const next = [...prev, ...added];
-      setActiveIndex(prev.length); // jump to first newly added image
+      setActiveIndex(prev.length);
       return next;
     });
     setError(null);
@@ -98,7 +117,7 @@ export function RecipeImportModal({ onClose, onParsed }: RecipeImportModalProps)
     if (!activeImage) return;
     setImages((prev) =>
       prev.map((img, i) =>
-        i === activeIndex ? { ...img, rotation: (img.rotation + 90) % 360 } : img,
+        i === activeIndex ? { ...img, rotation: (img.rotation + 90) % 360, crop: null } : img,
       ),
     );
   };
@@ -111,7 +130,7 @@ export function RecipeImportModal({ onClose, onParsed }: RecipeImportModalProps)
     });
   };
 
-  const getRelativePoint = (e: PointerEvent<HTMLDivElement>) => {
+  const getRelativePoint = (e: PointerEvent<HTMLElement>) => {
     const el = imgRef.current;
     if (!el) return null;
     const rect = el.getBoundingClientRect();
@@ -121,30 +140,94 @@ export function RecipeImportModal({ onClose, onParsed }: RecipeImportModalProps)
     return { x, y };
   };
 
-  const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
+  const handleCanvasPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    // Only draw a brand-new selection when no crop exists yet — keeps existing selection sticky!
+    if (activeCrop) return;
     const pt = getRelativePoint(e);
     if (!pt) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    setDragStart(pt);
-    setCrop({ x: pt.x, y: pt.y, width: 0, height: 0 });
+    setDrag({ kind: 'draw', startX: pt.x, startY: pt.y });
+    setActiveCrop({ x: pt.x, y: pt.y, width: 0, height: 0 });
   };
 
-  const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (!dragStart) return;
+  const handleMovePointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (!activeCrop) return;
+    e.stopPropagation();
     const pt = getRelativePoint(e);
     if (!pt) return;
-    setCrop({
-      x: Math.min(dragStart.x, pt.x),
-      y: Math.min(dragStart.y, pt.y),
-      width: Math.abs(pt.x - dragStart.x),
-      height: Math.abs(pt.y - dragStart.y),
-    });
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDrag({ kind: 'move', startX: pt.x, startY: pt.y, initial: activeCrop });
+  };
+
+  const handleResizePointerDown =
+    (corner: 'nw' | 'ne' | 'sw' | 'se') => (e: PointerEvent<HTMLDivElement>) => {
+      if (!activeCrop) return;
+      e.stopPropagation();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setDrag({ kind: 'resize', corner, initial: activeCrop });
+    };
+
+  const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (!drag) return;
+    const pt = getRelativePoint(e);
+    if (!pt) return;
+
+    if (drag.kind === 'draw') {
+      setActiveCrop({
+        x: Math.min(drag.startX, pt.x),
+        y: Math.min(drag.startY, pt.y),
+        width: Math.abs(pt.x - drag.startX),
+        height: Math.abs(pt.y - drag.startY),
+      });
+    } else if (drag.kind === 'move') {
+      const dx = pt.x - drag.startX;
+      const dy = pt.y - drag.startY;
+      const nextX = Math.max(0, Math.min(1 - drag.initial.width, drag.initial.x + dx));
+      const nextY = Math.max(0, Math.min(1 - drag.initial.height, drag.initial.y + dy));
+      setActiveCrop({ ...drag.initial, x: nextX, y: nextY });
+    } else if (drag.kind === 'resize') {
+      const { x, y, width, height } = drag.initial;
+      const right = x + width;
+      const bottom = y + height;
+
+      let left = x;
+      let top = y;
+      let nextRight = right;
+      let nextBottom = bottom;
+
+      if (drag.corner === 'nw' || drag.corner === 'sw') {
+        left = Math.min(pt.x, right - MIN_CROP_SIZE);
+      }
+      if (drag.corner === 'ne' || drag.corner === 'se') {
+        nextRight = Math.max(pt.x, x + MIN_CROP_SIZE);
+      }
+      if (drag.corner === 'nw' || drag.corner === 'ne') {
+        top = Math.min(pt.y, bottom - MIN_CROP_SIZE);
+      }
+      if (drag.corner === 'sw' || drag.corner === 'se') {
+        nextBottom = Math.max(pt.y, y + MIN_CROP_SIZE);
+      }
+
+      setActiveCrop({
+        x: Math.max(0, left),
+        y: Math.max(0, top),
+        width: Math.min(1, nextRight) - Math.max(0, left),
+        height: Math.min(1, nextBottom) - Math.max(0, top),
+      });
+    }
   };
 
   const handlePointerUp = () => {
-    if (!dragStart) return;
-    setDragStart(null);
-    setCrop((prev) => (prev && prev.width > 0.03 && prev.height > 0.03 ? prev : null));
+    if (!drag) return;
+    const wasDrawing = drag.kind === 'draw';
+    setDrag(null);
+    if (
+      wasDrawing &&
+      activeCrop &&
+      (activeCrop.width < MIN_CROP_SIZE || activeCrop.height < MIN_CROP_SIZE)
+    ) {
+      setActiveCrop(null);
+    }
   };
 
   const handleRunOcr = async () => {
@@ -157,11 +240,17 @@ export function RecipeImportModal({ onClose, onParsed }: RecipeImportModalProps)
       const processed = await preprocessImageForOcr(activeImage.file, {
         rotationDeg: activeImage.rotation,
         enhanceContrast,
-        crop,
+        crop: activeCrop,
       });
-      const text = await extractTextFromImage(processed, (pct) => setProgress(pct));
+      const text = await extractTextFromImage(
+        processed,
+        (pct) => setProgress(pct),
+        { isCropped: hasCrop },
+      );
       if (!text) {
-        setError('No readable text was detected in that area. Try adjusting your selection or rotating.');
+        setError(
+          'No readable text was detected in that area. Try adjusting your selection or rotating.',
+        );
       } else {
         setRawText((prev) => (prev.trim() ? `${prev.trim()}\n\n${text}` : text));
         setImages((prev) =>
@@ -169,9 +258,8 @@ export function RecipeImportModal({ onClose, onParsed }: RecipeImportModalProps)
             i === activeIndex ? { ...img, extractedCount: img.extractedCount + 1 } : img,
           ),
         );
-        setCrop(null);
         setExtractBanner(
-          `Extracted text added! Select another region/photo to append more, or review & organise.`,
+          'Extracted text added! Adjust the selection, switch photos to append more, or review & organise.',
         );
       }
     } catch (err) {
@@ -187,7 +275,9 @@ export function RecipeImportModal({ onClose, onParsed }: RecipeImportModalProps)
     onParsed(draft);
   };
 
-  const hasCrop = Boolean(crop && crop.width > 0.03 && crop.height > 0.03);
+  const hasCrop = Boolean(
+    activeCrop && activeCrop.width >= MIN_CROP_SIZE && activeCrop.height >= MIN_CROP_SIZE,
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4">
@@ -318,6 +408,7 @@ export function RecipeImportModal({ onClose, onParsed }: RecipeImportModalProps)
                           className="flex items-center gap-1"
                         >
                           <span>Photo {idx + 1}</span>
+                          {img.crop && <Crop className="h-3 w-3 text-sky-400" />}
                           {img.extractedCount > 0 && (
                             <Check className="h-3.5 w-3.5 text-emerald-400" />
                           )}
@@ -345,23 +436,26 @@ export function RecipeImportModal({ onClose, onParsed }: RecipeImportModalProps)
                     </label>
                   </div>
 
-                  {/* Interactive Crop Canvas */}
+                  {/* Interactive Sticky Crop Canvas */}
                   {previewUrl && (
                     <div className="space-y-1.5">
                       <p className="flex items-center gap-1.5 text-xs text-slate-500">
                         <Crop className="h-3.5 w-3.5 text-sky-600" />
                         <span>
-                          Drag over the image to select just the ingredients or method (optional —
-                          leave unselected to scan the whole photo).
+                          {hasCrop
+                            ? 'Drag inside the box to move or drag the corner handles to resize. Selection stays saved per photo.'
+                            : 'Drag over the image to select a region (or leave unselected to scan the whole photo).'}
                         </span>
                       </p>
                       <div className="flex justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-950 p-2">
                         <div
-                          onPointerDown={handlePointerDown}
+                          onPointerDown={handleCanvasPointerDown}
                           onPointerMove={handlePointerMove}
                           onPointerUp={handlePointerUp}
                           onPointerCancel={handlePointerUp}
-                          className="relative inline-block cursor-crosshair select-none touch-none"
+                          className={`relative inline-block select-none touch-none ${
+                            hasCrop ? 'cursor-default' : 'cursor-crosshair'
+                          }`}
                         >
                           <img
                             ref={imgRef}
@@ -372,16 +466,35 @@ export function RecipeImportModal({ onClose, onParsed }: RecipeImportModalProps)
                               enhanceContrast ? 'contrast-125 grayscale' : ''
                             }`}
                           />
-                          {crop && crop.width > 0 && crop.height > 0 && (
+                          {activeCrop && activeCrop.width > 0 && activeCrop.height > 0 && (
                             <div
+                              onPointerDown={handleMovePointerDown}
                               style={{
-                                left: `${crop.x * 100}%`,
-                                top: `${crop.y * 100}%`,
-                                width: `${crop.width * 100}%`,
-                                height: `${crop.height * 100}%`,
+                                left: `${activeCrop.x * 100}%`,
+                                top: `${activeCrop.y * 100}%`,
+                                width: `${activeCrop.width * 100}%`,
+                                height: `${activeCrop.height * 100}%`,
                               }}
-                              className="pointer-events-none absolute border-2 border-sky-400 bg-sky-400/20 shadow-[0_0_0_9999px_rgba(15,23,42,0.45)]"
-                            />
+                              className="absolute cursor-move border-2 border-sky-400 bg-sky-400/15 shadow-[0_0_0_9999px_rgba(15,23,42,0.45)]"
+                            >
+                              {/* 4 Touch-Friendly Corner Resize Handles */}
+                              <div
+                                onPointerDown={handleResizePointerDown('nw')}
+                                className="absolute -top-2.5 -left-2.5 h-5 w-5 cursor-nwse-resize rounded-full border-2 border-white bg-sky-500 shadow"
+                              />
+                              <div
+                                onPointerDown={handleResizePointerDown('ne')}
+                                className="absolute -top-2.5 -right-2.5 h-5 w-5 cursor-nesw-resize rounded-full border-2 border-white bg-sky-500 shadow"
+                              />
+                              <div
+                                onPointerDown={handleResizePointerDown('sw')}
+                                className="absolute -bottom-2.5 -left-2.5 h-5 w-5 cursor-nesw-resize rounded-full border-2 border-white bg-sky-500 shadow"
+                              />
+                              <div
+                                onPointerDown={handleResizePointerDown('se')}
+                                className="absolute -right-2.5 -bottom-2.5 h-5 w-5 cursor-nwse-resize rounded-full border-2 border-white bg-sky-500 shadow"
+                              />
+                            </div>
                           )}
                         </div>
                       </div>
@@ -402,7 +515,7 @@ export function RecipeImportModal({ onClose, onParsed }: RecipeImportModalProps)
                       {hasCrop && (
                         <button
                           type="button"
-                          onClick={() => setCrop(null)}
+                          onClick={() => setActiveCrop(null)}
                           className="rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                         >
                           Clear Selection
