@@ -7,7 +7,7 @@ import type { ShoppingListItem } from '../../types/database';
 interface RestockReviewModalProps {
   checkedItems: ShoppingListItem[];
   onClose: () => void;
-  onComplete: (restockedCount: number, clearedCount: number) => void;
+  onComplete: (restockedCount: number, clearedCount: number, uncheckedCount: number) => void;
 }
 
 interface DraftRow {
@@ -17,7 +17,8 @@ interface DraftRow {
   category: string;
   quantity: string;
   unit: string;
-  destination: string; // storage_area_id or '__clear__'
+  destination: string; // storage_area_id, '__clear__', or '__uncheck__'
+  previousDestination: string;
   expiresOn: string;
   saveAsPreset: boolean;
 }
@@ -37,6 +38,7 @@ export function RestockReviewModal({
       );
       const defaultArea =
         item.target_storage_area_id ?? matchedPreset?.default_storage_area_id ?? '';
+      const resolvedDestination = defaultArea || (storageAreas[0]?.id ?? '__clear__');
       return {
         shoppingItemId: item.id,
         inventoryItemId: item.inventory_item_id,
@@ -44,7 +46,8 @@ export function RestockReviewModal({
         category: item.category,
         quantity: String(item.quantity),
         unit: item.unit,
-        destination: defaultArea || (storageAreas[0]?.id ?? '__clear__'),
+        destination: resolvedDestination,
+        previousDestination: resolvedDestination,
         expiresOn: '',
         saveAsPreset: false,
       };
@@ -61,9 +64,17 @@ export function RestockReviewModal({
 
     const entries: RestockEntry[] = rows.map((row) => ({
       shoppingItemId: row.shoppingItemId,
-      action: row.destination === '__clear__' ? 'clear_only' : 'restock',
+      action:
+        row.destination === '__uncheck__'
+          ? 'uncheck'
+          : row.destination === '__clear__'
+            ? 'clear_only'
+            : 'restock',
       inventoryItemId: row.inventoryItemId,
-      targetStorageAreaId: row.destination === '__clear__' ? null : row.destination,
+      targetStorageAreaId:
+        row.destination === '__clear__' || row.destination === '__uncheck__'
+          ? null
+          : row.destination,
       name: row.name,
       category: row.category,
       quantity: Math.max(0.01, Number(row.quantity) || 1),
@@ -73,8 +84,10 @@ export function RestockReviewModal({
     }));
 
     const restockedCount = await restockShoppingItems(entries);
+    const uncheckedCount = entries.filter((e) => e.action === 'uncheck').length;
+    const clearedCount = entries.length - restockedCount - uncheckedCount;
     setSubmitting(false);
-    onComplete(restockedCount, entries.length - restockedCount);
+    onComplete(restockedCount, clearedCount, uncheckedCount);
   };
 
   return (
@@ -104,21 +117,60 @@ export function RestockReviewModal({
         <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
           <div className="flex-1 space-y-3 overflow-y-auto p-5">
             {rows.map((row, idx) => {
+              const isUnchecking = row.destination === '__uncheck__';
               const isClearingOnly = row.destination === '__clear__';
+              const showRestockFields = !isClearingOnly && !isUnchecking;
               return (
                 <div
                   key={row.shoppingItemId}
                   className={`space-y-3 rounded-2xl border p-3.5 ${
-                    isClearingOnly
-                      ? 'border-slate-200 bg-slate-50 opacity-80'
-                      : 'border-slate-200 bg-white'
+                    isUnchecking
+                      ? 'border-amber-200 bg-amber-50/50 opacity-80'
+                      : isClearingOnly
+                        ? 'border-slate-200 bg-slate-50 opacity-80'
+                        : 'border-slate-200 bg-white'
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-sm font-bold text-slate-900">{row.name}</p>
+                    <label className="flex cursor-pointer items-center gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={!isUnchecking}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            updateRow(idx, {
+                              destination:
+                                row.previousDestination !== '__uncheck__'
+                                  ? row.previousDestination
+                                  : (storageAreas[0]?.id ?? '__clear__'),
+                            });
+                          } else {
+                            updateRow(idx, {
+                              previousDestination: row.destination,
+                              destination: '__uncheck__',
+                            });
+                          }
+                        }}
+                        aria-label={`Include ${row.name} in restock`}
+                        className="h-4 w-4 rounded border-slate-300 text-emerald-600"
+                      />
+                      <span
+                        className={`text-sm font-bold ${
+                          isUnchecking ? 'text-slate-500 line-through' : 'text-slate-900'
+                        }`}
+                      >
+                        {row.name}
+                      </span>
+                    </label>
                     <select
                       value={row.destination}
-                      onChange={(e) => updateRow(idx, { destination: e.target.value })}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        updateRow(idx, {
+                          destination: val,
+                          ...(val !== '__uncheck__' ? { previousDestination: val } : {}),
+                        });
+                      }}
                       className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800"
                     >
                       {storageAreas.map((area) => (
@@ -127,10 +179,17 @@ export function RestockReviewModal({
                         </option>
                       ))}
                       <option value="__clear__">Don&apos;t add to inventory (just clear)</option>
+                      <option value="__uncheck__">Uncheck (keep on shopping list)</option>
                     </select>
                   </div>
 
-                  {!isClearingOnly && (
+                  {isUnchecking && (
+                    <p className="text-xs text-amber-800">
+                      Will be unchecked and kept on your shopping list without restocking inventory.
+                    </p>
+                  )}
+
+                  {showRestockFields && (
                     <>
                       <div className="grid grid-cols-3 gap-2">
                         <div>

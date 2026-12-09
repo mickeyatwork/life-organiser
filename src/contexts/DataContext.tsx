@@ -41,7 +41,7 @@ export type SyncStatus = 'synced' | 'syncing' | 'offline' | 'error';
 
 export interface RestockEntry {
   shoppingItemId: string;
-  action: 'restock' | 'clear_only';
+  action: 'restock' | 'clear_only' | 'uncheck';
   inventoryItemId?: string | null;
   targetStorageAreaId?: string | null;
   name: string;
@@ -67,6 +67,7 @@ interface DataContextValue {
   syncNow: () => Promise<void>;
   addStorageArea: (input: { name: string; type: StorageAreaType; notes?: string }) => Promise<StorageArea>;
   updateStorageArea: (id: string, patch: Partial<Pick<StorageArea, 'name' | 'type' | 'notes'>>) => Promise<void>;
+  reorderStorageAreas: (orderedIds: string[]) => Promise<void>;
   deleteStorageArea: (id: string) => Promise<void>;
   addInventoryItem: (input: {
     storage_area_id: string;
@@ -502,6 +503,50 @@ export function DataProvider({ children }: { children: ReactNode }) {
     [householdId, persistSnapshot, mutate],
   );
 
+  const reorderStorageAreas: DataContextValue['reorderStorageAreas'] = useCallback(
+    async (orderedIds) => {
+      if (!householdId || orderedIds.length === 0) return;
+      const now = new Date().toISOString();
+      const byId = new Map(stateRef.current.storageAreas.map((a) => [a.id, a]));
+      const reordered: StorageArea[] = [];
+      const changed: StorageArea[] = [];
+
+      orderedIds.forEach((id, idx) => {
+        const area = byId.get(id);
+        if (!area) return;
+        if (area.sort_order !== idx) {
+          const updated: StorageArea = { ...area, sort_order: idx, updated_at: now };
+          reordered.push(updated);
+          changed.push(updated);
+        } else {
+          reordered.push(area);
+        }
+        byId.delete(id);
+      });
+
+      for (const area of byId.values()) {
+        const idx = reordered.length;
+        if (area.sort_order !== idx) {
+          const updated: StorageArea = { ...area, sort_order: idx, updated_at: now };
+          reordered.push(updated);
+          changed.push(updated);
+        } else {
+          reordered.push(area);
+        }
+      }
+
+      if (changed.length === 0) return;
+
+      stateRef.current = { ...stateRef.current, storageAreas: reordered };
+      setStorageAreas(reordered);
+      await persistSnapshot(householdId, stateRef.current);
+      for (const area of changed) {
+        await mutate('storage_areas', 'upsert', area.id, area as unknown as Record<string, unknown>);
+      }
+    },
+    [householdId, persistSnapshot, mutate],
+  );
+
   const addShoppingItem: DataContextValue['addShoppingItem'] = useCallback(
     async (input) => {
       if (!householdId) return;
@@ -740,6 +785,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
       let restocked = 0;
       for (const entry of entries) {
+        if (entry.action === 'uncheck') {
+          await toggleShoppingItem(entry.shoppingItemId, false);
+          continue;
+        }
         if (entry.action === 'restock' && entry.targetStorageAreaId) {
           const existingInv = entry.inventoryItemId
             ? stateRef.current.inventoryItems.find((i) => i.id === entry.inventoryItemId)
@@ -776,7 +825,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
       }
       return restocked;
     },
-    [householdId, updateInventoryItem, addInventoryItem, savePreset, deleteShoppingItem],
+    [
+      householdId,
+      toggleShoppingItem,
+      updateInventoryItem,
+      addInventoryItem,
+      savePreset,
+      deleteShoppingItem,
+    ],
   );
 
   const addTodoItem: DataContextValue['addTodoItem'] = useCallback(
@@ -936,6 +992,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         syncNow,
         addStorageArea,
         updateStorageArea,
+        reorderStorageAreas,
         deleteStorageArea,
         addInventoryItem,
         updateInventoryItem,

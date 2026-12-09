@@ -1,16 +1,17 @@
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Plus, Search } from 'lucide-react';
+import { Plus, Search, Table2 } from 'lucide-react';
 import { getExpiryInfo, isLowStock } from '../../lib/inventoryUtils';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
 import { StorageAreaIcon, getStorageAreaLabel } from '../../components/inventory/StorageAreaBadge';
 import { StorageAreaModal } from '../../components/inventory/StorageAreaModal';
 import { InventoryItemRow } from '../../components/inventory/InventoryItemRow';
+import { InventoryReportTable } from '../../components/inventory/InventoryReportTable';
 import { AddItemModal } from '../../components/inventory/AddItemModal';
 import type { InventoryItem } from '../../types/database';
 
-type FilterMode = 'areas' | 'all' | 'expiring' | 'low';
+type FilterMode = 'areas' | 'report' | 'all' | 'expiring' | 'low';
 
 export function InventoryPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -55,7 +56,8 @@ export function InventoryPage() {
     });
   }, [inventoryItems, search, filter]);
 
-  const showItemsList = search.trim().length > 0 || filter !== 'areas';
+  const showReport = filter === 'report';
+  const showItemsList = !showReport && (search.trim().length > 0 || filter !== 'areas');
 
   return (
     <div className="space-y-5">
@@ -100,6 +102,7 @@ export function InventoryPage() {
           {(
             [
               { id: 'areas', label: 'Storage Areas' },
+              { id: 'report', label: 'Full Overview' },
               { id: 'all', label: `All Items (${inventoryItems.length})` },
               { id: 'expiring', label: 'Use Soon / Expired' },
               { id: 'low', label: 'Low Stock' },
@@ -109,19 +112,22 @@ export function InventoryPage() {
               key={tab.id}
               type="button"
               onClick={() => handleFilterChange(tab.id)}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
                 filter === tab.id
                   ? 'bg-slate-900 text-white'
                   : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
               }`}
             >
+              {tab.id === 'report' && <Table2 className="h-3.5 w-3.5" />}
               {tab.label}
             </button>
           ))}
         </div>
       </div>
 
-      {showItemsList ? (
+      {showReport ? (
+        <InventoryReportTable search={search} onEdit={setEditingItem} />
+      ) : showItemsList ? (
         <div className="space-y-2">
           {filteredItems.length === 0 ? (
             <p className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
