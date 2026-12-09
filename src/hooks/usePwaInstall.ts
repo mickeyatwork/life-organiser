@@ -5,6 +5,8 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
+export type InstallPlatform = 'ios' | 'android' | 'desktop';
+
 const DISMISS_KEY = 'pwa_install_dismissed_at';
 
 function isStandaloneMode(): boolean {
@@ -15,66 +17,92 @@ function isStandaloneMode(): boolean {
   );
 }
 
-function isIosSafari(): boolean {
-  if (typeof window === 'undefined') return false;
+function detectPlatform(): InstallPlatform {
+  if (typeof window === 'undefined') return 'desktop';
   const ua = window.navigator.userAgent;
-  const isIos = /iPad|iPhone|iPod/.test(ua);
-  const isWebkit = /WebKit/.test(ua);
-  const isCriOS = /CriOS|FxiOS/.test(ua);
-  return isIos && isWebkit && !isCriOS;
+  const isIos =
+    /iPad|iPhone|iPod/.test(ua) ||
+    (window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1);
+  if (isIos) return 'ios';
+  if (/Android/i.test(ua)) return 'android';
+  return 'desktop';
 }
 
+// Module-level store so late-mounting pages (like Settings) never miss an early `beforeinstallprompt` event.
+let sharedPrompt: BeforeInstallPromptEvent | null = null;
+let sharedInstalled = isStandaloneMode();
+let listenersInitialized = false;
+const subscribers = new Set<() => void>();
+
+function notifySubscribers() {
+  for (const fn of subscribers) fn();
+}
+
+function ensureGlobalListeners() {
+  if (listenersInitialized || typeof window === 'undefined') return;
+  listenersInitialized = true;
+
+  window.addEventListener('beforeinstallprompt', (e: Event) => {
+    e.preventDefault();
+    sharedPrompt = e as BeforeInstallPromptEvent;
+    notifySubscribers();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    sharedInstalled = true;
+    sharedPrompt = null;
+    notifySubscribers();
+  });
+}
+
+// Start listening immediately when module is loaded.
+ensureGlobalListeners();
+
 export function usePwaInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState(() => isStandaloneMode());
+  const [, setTick] = useState(0);
   const [dismissed, setDismissed] = useState(() => {
-    const saved = localStorage.getItem(DISMISS_KEY);
-    return Boolean(saved);
+    if (typeof window === 'undefined') return false;
+    return Boolean(localStorage.getItem(DISMISS_KEY));
   });
 
   useEffect(() => {
-    const onBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-    };
-
-    const onInstalled = () => {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-    };
-
-    window.addEventListener('beforeinstallprompt', onBeforeInstall);
-    window.addEventListener('appinstalled', onInstalled);
+    ensureGlobalListeners();
+    const onChange = () => setTick((t) => t + 1);
+    subscribers.add(onChange);
     return () => {
-      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
-      window.removeEventListener('appinstalled', onInstalled);
+      subscribers.delete(onChange);
     };
   }, []);
 
   const promptInstall = useCallback(async () => {
-    if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    setDeferredPrompt(null);
+    if (!sharedPrompt) return false;
+    await sharedPrompt.prompt();
+    const { outcome } = await sharedPrompt.userChoice;
+    sharedPrompt = null;
     if (outcome === 'accepted') {
-      setIsInstalled(true);
+      sharedInstalled = true;
+      notifySubscribers();
       return true;
     }
+    notifySubscribers();
     return false;
-  }, [deferredPrompt]);
+  }, []);
 
   const dismissPrompt = useCallback(() => {
     localStorage.setItem(DISMISS_KEY, new Date().toISOString());
     setDismissed(true);
   }, []);
 
-  const showIosTip = !isInstalled && !deferredPrompt && isIosSafari();
-  const canInstall = !isInstalled && Boolean(deferredPrompt);
+  const platform = detectPlatform();
+  const isInstalled = sharedInstalled;
+  const canInstall = !isInstalled && Boolean(sharedPrompt);
+  const showIosTip = !isInstalled && !sharedPrompt && platform === 'ios';
 
   return {
     canInstall,
     showIosTip,
     isInstalled,
+    platform,
     dismissed,
     promptInstall,
     dismissPrompt,

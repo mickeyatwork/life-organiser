@@ -155,6 +155,9 @@ export function RestockReviewModal({
                             onChange={(e) => updateRow(idx, { unit: e.target.value })}
                             className="w-full rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs"
                           >
+                            {!ITEM_UNITS.includes(row.unit as (typeof ITEM_UNITS)[number]) && (
+                              <option value={row.unit}>{row.unit}</option>
+                            )}
                             {ITEM_UNITS.map((u) => (
                               <option key={u} value={u}>
                                 {u}

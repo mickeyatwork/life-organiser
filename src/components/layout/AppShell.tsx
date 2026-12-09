@@ -38,7 +38,7 @@ export function AppShell() {
     preferences,
     canView,
   } = useAuth();
-  const { syncStatus, pendingCount, syncNow, shoppingListItems, todoItems } = useData();
+  const { syncStatus, pendingCount, lastSyncError, syncNow, shoppingListItems, todoItems } = useData();
   const location = useLocation();
   const navigate = useNavigate();
   useTodoNotifications();
@@ -168,7 +168,12 @@ export function AppShell() {
 
           {/* Right: Sync Status + Settings Cog */}
           <div className="flex shrink-0 items-center gap-2">
-            <SyncStatusPill status={syncStatus} pendingCount={pendingCount} onSync={syncNow} />
+            <SyncStatusPill
+              status={syncStatus}
+              pendingCount={pendingCount}
+              lastError={lastSyncError}
+              onSync={syncNow}
+            />
             <button
               type="button"
               onClick={handleSettingsToggle}
@@ -231,10 +236,12 @@ export function AppShell() {
 function SyncStatusPill({
   status,
   pendingCount,
+  lastError,
   onSync,
 }: {
   status: 'synced' | 'syncing' | 'offline' | 'error';
   pendingCount: number;
+  lastError: string | null;
   onSync: () => Promise<void>;
 }) {
   if (status === 'offline') {
@@ -260,10 +267,11 @@ function SyncStatusPill({
       <button
         type="button"
         onClick={() => void onSync()}
+        title={lastError ? `Sync error: ${lastError}` : 'Sync failed — click to retry'}
         className="flex items-center gap-1.5 rounded-full bg-rose-100 px-3 py-1 text-xs font-medium text-rose-900 hover:bg-rose-200"
       >
         <RefreshCw className="h-3.5 w-3.5" />
-        <span>Retry ({pendingCount})</span>
+        <span>Retry{pendingCount > 0 ? ` (${pendingCount})` : ''}</span>
       </button>
     );
   }
