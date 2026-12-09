@@ -59,7 +59,7 @@ export function SettingsPage() {
     signOut,
   } = useAuth();
   const { syncStatus, pendingCount, lastSyncError, syncNow } = useData();
-  const { canInstall, isInstalled, platform, promptInstall } = usePwaInstall();
+  const { isInstalled, platform, promptInstall } = usePwaInstall();
   const [showInstallHelp, setShowInstallHelp] = useState(false);
 
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(
@@ -670,28 +670,27 @@ export function SettingsPage() {
               <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
                 Installed
               </span>
-            ) : canInstall ? (
+            ) : (
               <button
                 type="button"
-                onClick={() => void promptInstall()}
+                onClick={async () => {
+                  const outcome = await promptInstall();
+                  if (outcome === 'unavailable') {
+                    setShowInstallHelp((v) => !v);
+                  } else if (outcome === 'accepted') {
+                    setShowInstallHelp(false);
+                    setFeedback({ type: 'success', text: 'Life Organiser installed!' });
+                  }
+                }}
                 className="flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-sky-700"
               >
                 <Download className="h-4 w-4" />
                 Install App
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setShowInstallHelp((v) => !v)}
-                className="flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-              >
-                <Download className="h-4 w-4" />
-                {showInstallHelp ? 'Hide Steps' : 'How to Install'}
-              </button>
             )}
           </div>
 
-          {!isInstalled && !canInstall && showInstallHelp && (
+          {!isInstalled && showInstallHelp && (
             <div className="rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-3 text-xs text-sky-950 space-y-1.5">
               {platform === 'ios' ? (
                 <>

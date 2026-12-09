@@ -279,16 +279,15 @@ export function ShoppingListPage() {
         <RestockReviewModal
           checkedItems={checked}
           onClose={() => setShowRestockReview(false)}
-          onComplete={(restockedCount, clearedCount) => {
+          onComplete={(restockedCount, clearedCount, uncheckedCount) => {
             setShowRestockReview(false);
-            if (restockedCount > 0 && clearedCount > 0) {
-              setNotice(
-                `Restocked ${restockedCount} item(s) into inventory and cleared ${clearedCount}.`,
-              );
-            } else if (restockedCount > 0) {
-              setNotice(`Restocked ${restockedCount} item(s) into your inventory!`);
-            } else {
-              setNotice(`Cleared ${clearedCount} checked item(s).`);
+            const parts: string[] = [];
+            if (restockedCount > 0) parts.push(`restocked ${restockedCount} item(s)`);
+            if (clearedCount > 0) parts.push(`cleared ${clearedCount}`);
+            if (uncheckedCount > 0) parts.push(`unchecked ${uncheckedCount} back to your list`);
+            if (parts.length > 0) {
+              const msg = parts.join(', ');
+              setNotice(`${msg.charAt(0).toUpperCase() + msg.slice(1)}.`);
             }
           }}
         />
