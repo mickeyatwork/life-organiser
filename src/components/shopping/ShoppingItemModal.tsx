@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Sparkles, X } from 'lucide-react';
-import { ITEM_CATEGORIES, ITEM_UNITS } from '../../lib/inventoryUtils';
+import { DEFAULT_ITEM_UNIT, ITEM_CATEGORIES, ITEM_UNITS } from '../../lib/inventoryUtils';
 import { useData } from '../../contexts/DataContext';
 import type { ShoppingListItem } from '../../types/database';
 
@@ -15,7 +15,7 @@ export function ShoppingItemModal({ initial, onClose }: ShoppingItemModalProps) 
   const [name, setName] = useState(initial?.name ?? '');
   const [category, setCategory] = useState(initial?.category ?? 'Other');
   const [quantity, setQuantity] = useState(initial ? String(initial.quantity) : '1');
-  const [unit, setUnit] = useState(initial?.unit ?? 'pcs');
+  const [unit, setUnit] = useState(initial?.unit ?? DEFAULT_ITEM_UNIT);
   const [targetAreaId, setTargetAreaId] = useState(initial?.target_storage_area_id ?? '');
   const [saving, setSaving] = useState(false);
 
@@ -127,6 +127,9 @@ export function ShoppingItemModal({ initial, onClose }: ShoppingItemModalProps) 
                 onChange={(e) => setUnit(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
               >
+                {!ITEM_UNITS.includes(unit as (typeof ITEM_UNITS)[number]) && (
+                  <option value={unit}>{unit}</option>
+                )}
                 {ITEM_UNITS.map((u) => (
                   <option key={u} value={u}>
                     {u}

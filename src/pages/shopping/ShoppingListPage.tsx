@@ -8,7 +8,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { findMissingLowStockItems, formatQuantity } from '../../lib/inventoryUtils';
+import { DEFAULT_ITEM_UNIT, findMissingLowStockItems, formatQuantity } from '../../lib/inventoryUtils';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
 import { ShoppingItemModal } from '../../components/shopping/ShoppingItemModal';
@@ -52,17 +52,21 @@ export function ShoppingListPage() {
     const trimmed = newItemName.trim();
     if (!trimmed) return;
 
-    // Auto-apply saved preset defaults (unit, category, default storage area) if name matches
+    // Auto-apply saved preset or existing inventory item defaults if name matches
     const matchedPreset = itemPresets.find(
       (p) => p.name.trim().toLowerCase() === trimmed.toLowerCase(),
     );
+    const matchedInventory = !matchedPreset
+      ? inventoryItems.find((i) => i.name.trim().toLowerCase() === trimmed.toLowerCase())
+      : undefined;
 
     await addShoppingItem({
       name: trimmed,
-      category: matchedPreset?.category ?? 'Other',
+      category: matchedPreset?.category ?? matchedInventory?.category ?? 'Other',
       quantity: 1,
-      unit: matchedPreset?.default_unit ?? 'pcs',
-      target_storage_area_id: matchedPreset?.default_storage_area_id ?? null,
+      unit: matchedPreset?.default_unit ?? matchedInventory?.unit ?? DEFAULT_ITEM_UNIT,
+      target_storage_area_id:
+        matchedPreset?.default_storage_area_id ?? matchedInventory?.storage_area_id ?? null,
     });
     setNewItemName('');
   };

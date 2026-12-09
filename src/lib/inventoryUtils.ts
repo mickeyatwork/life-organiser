@@ -14,13 +14,15 @@ export const ITEM_CATEGORIES = [
   'Other',
 ] as const;
 
+export const DEFAULT_ITEM_UNIT = 'packs';
+
 export const ITEM_UNITS = [
+  'packs',
   'pcs',
   'g',
   'kg',
   'ml',
   'L',
-  'packs',
   'bags',
   'bottles',
   'jars',
@@ -102,6 +104,21 @@ export function computeStepAmount(unit: string): number {
   if (unit === 'g' || unit === 'ml') return 50;
   if (unit === 'kg' || unit === 'L') return 0.5;
   return 1;
+}
+
+/**
+ * Checks whether an inventory item is already represented as an unchecked item on the shopping list.
+ */
+export function isAlreadyOnShoppingList(
+  item: Pick<InventoryItem, 'id' | 'name'>,
+  shoppingItems: ShoppingListItem[],
+): boolean {
+  const normalizedName = item.name.trim().toLowerCase();
+  return shoppingItems.some(
+    (s) =>
+      !s.is_checked &&
+      (s.inventory_item_id === item.id || s.name.trim().toLowerCase() === normalizedName),
+  );
 }
 
 /**

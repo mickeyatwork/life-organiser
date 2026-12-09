@@ -12,7 +12,7 @@ import {
   Search,
   ShoppingCart,
 } from 'lucide-react';
-import { getExpiryInfo, isLowStock } from '../lib/inventoryUtils';
+import { formatQuantity, getExpiryInfo, isLowStock } from '../lib/inventoryUtils';
 import { getDueDateInfo, sortTodos } from '../lib/todoUtils';
 import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
@@ -28,6 +28,7 @@ export function DashboardPage() {
     shoppingListItems,
     todoItems,
     recipes,
+    toggleShoppingItem,
     toggleTodoItem,
     loading,
   } = useData();
@@ -88,22 +89,76 @@ export function DashboardPage() {
   );
   const checkedShoppingCount = shoppingListItems.length - uncheckedShopping.length;
 
+  const searchAreaResults = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q || !showInventory) return [];
+    return storageAreas.filter(
+      (a) =>
+        a.name.toLowerCase().includes(q) || (a.notes?.toLowerCase().includes(q) ?? false),
+    );
+  }, [storageAreas, search, showInventory]);
+
   const searchInventoryResults = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return [];
-    return inventoryItems.filter(
-      (i) => i.name.toLowerCase().includes(q) || i.category.toLowerCase().includes(q),
-    );
-  }, [inventoryItems, search]);
+    if (!q || !showInventory) return [];
+    return inventoryItems.filter((i) => {
+      const areaName = areaNameMap.get(i.storage_area_id)?.toLowerCase() ?? '';
+      return (
+        i.name.toLowerCase().includes(q) ||
+        i.category.toLowerCase().includes(q) ||
+        (i.notes?.toLowerCase().includes(q) ?? false) ||
+        areaName.includes(q)
+      );
+    });
+  }, [inventoryItems, areaNameMap, search, showInventory]);
+
+  const searchShoppingResults = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q || !showShopping) return [];
+    return shoppingListItems.filter((s) => {
+      const targetArea = s.target_storage_area_id
+        ? areaNameMap.get(s.target_storage_area_id)?.toLowerCase() ?? ''
+        : '';
+      return (
+        s.name.toLowerCase().includes(q) ||
+        s.category.toLowerCase().includes(q) ||
+        targetArea.includes(q)
+      );
+    });
+  }, [shoppingListItems, areaNameMap, search, showShopping]);
 
   const searchTodoResults = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return [];
+    if (!q || !showTodos) return [];
     return todoItems.filter(
       (t) =>
         t.title.toLowerCase().includes(q) || (t.notes?.toLowerCase().includes(q) ?? false),
     );
-  }, [todoItems, search]);
+  }, [todoItems, search, showTodos]);
+
+  const searchRecipeResults = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q || !showRecipes) return [];
+    return recipes.filter(
+      (r) =>
+        r.title.toLowerCase().includes(q) ||
+        r.category.toLowerCase().includes(q) ||
+        (r.description?.toLowerCase().includes(q) ?? false) ||
+        (r.source?.toLowerCase().includes(q) ?? false) ||
+        r.ingredients.some(
+          (ing) =>
+            ing.name.toLowerCase().includes(q) || (ing.notes?.toLowerCase().includes(q) ?? false),
+        ) ||
+        r.steps.some((step) => step.text.toLowerCase().includes(q)),
+    );
+  }, [recipes, search, showRecipes]);
+
+  const totalSearchResults =
+    searchAreaResults.length +
+    searchInventoryResults.length +
+    searchShoppingResults.length +
+    searchTodoResults.length +
+    searchRecipeResults.length;
 
   if (loading) {
     return <p className="py-10 text-center text-sm text-slate-500">Loading your home…</p>;
@@ -140,23 +195,117 @@ export function DashboardPage() {
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search across inventory items and tasks…"
+          placeholder="Search inventory, shopping list, tasks, and recipes…"
           className="w-full rounded-2xl border border-slate-200 bg-white py-2.5 pr-4 pl-10 text-sm shadow-2xs outline-none focus:border-slate-900"
         />
       </div>
 
       {search.trim() ? (
-        <div className="space-y-5">
-          {showTodos && (
-            <section className="space-y-2">
-              <h2 className="text-sm font-semibold text-slate-700">
-                Tasks ({searchTodoResults.length})
-              </h2>
-              {searchTodoResults.length === 0 ? (
-                <p className="rounded-2xl border border-slate-200 bg-white p-4 text-center text-sm text-slate-500">
-                  No tasks matching "{search}".
-                </p>
-              ) : (
+        totalSearchResults === 0 ? (
+          <p className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+            No results matching &quot;{search.trim()}&quot; across your tools.
+          </p>
+        ) : (
+          <div className="space-y-5">
+            {searchAreaResults.length > 0 && (
+              <section className="space-y-2">
+                <h2 className="text-sm font-semibold text-slate-700">
+                  Storage Areas ({searchAreaResults.length})
+                </h2>
+                <div className="space-y-2">
+                  {searchAreaResults.map((area) => (
+                    <Link
+                      key={area.id}
+                      to={`/inventory/${area.id}`}
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs hover:border-slate-400"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-slate-900">{area.name}</p>
+                        {area.notes && (
+                          <p className="truncate text-xs text-slate-500">{area.notes}</p>
+                        )}
+                      </div>
+                      <span className="shrink-0 text-xs font-semibold text-sky-700">Open</span>
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {searchInventoryResults.length > 0 && (
+              <section className="space-y-2">
+                <h2 className="text-sm font-semibold text-slate-700">
+                  Inventory ({searchInventoryResults.length})
+                </h2>
+                <div className="space-y-2">
+                  {searchInventoryResults.map((item) => (
+                    <InventoryItemRow
+                      key={item.id}
+                      item={item}
+                      areaName={areaNameMap.get(item.storage_area_id)}
+                      onEdit={setEditingItem}
+                    />
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {searchShoppingResults.length > 0 && (
+              <section className="space-y-2">
+                <h2 className="text-sm font-semibold text-slate-700">
+                  Shopping List ({searchShoppingResults.length})
+                </h2>
+                <div className="space-y-2">
+                  {searchShoppingResults.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs"
+                    >
+                      <button
+                        type="button"
+                        disabled={!canEdit('shopping')}
+                        onClick={() => void toggleShoppingItem(item.id, !item.is_checked)}
+                        className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-default"
+                      >
+                        <span
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
+                            item.is_checked
+                              ? 'border-emerald-600 bg-emerald-600 text-white'
+                              : 'border-slate-300'
+                          }`}
+                        >
+                          {item.is_checked && <Check className="h-3.5 w-3.5" />}
+                        </span>
+                        <div className="min-w-0">
+                          <p
+                            className={`truncate text-sm font-semibold ${
+                              item.is_checked ? 'text-slate-400 line-through' : 'text-slate-900'
+                            }`}
+                          >
+                            {item.name}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            {formatQuantity(item.quantity, item.unit)} · {item.category}
+                          </p>
+                        </div>
+                      </button>
+                      <Link
+                        to="/shopping"
+                        className="shrink-0 text-xs font-semibold text-sky-700 hover:underline"
+                      >
+                        Open
+                      </Link>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {searchTodoResults.length > 0 && (
+              <section className="space-y-2">
+                <h2 className="text-sm font-semibold text-slate-700">
+                  Tasks ({searchTodoResults.length})
+                </h2>
                 <div className="space-y-2">
                   {searchTodoResults.map((task) => (
                     <div
@@ -165,8 +314,9 @@ export function DashboardPage() {
                     >
                       <button
                         type="button"
+                        disabled={!canEdit('todos')}
                         onClick={() => void toggleTodoItem(task.id, !task.is_completed)}
-                        className="flex flex-1 items-center gap-3 text-left"
+                        className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-default"
                       >
                         <span
                           className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
@@ -178,47 +328,60 @@ export function DashboardPage() {
                           {task.is_completed && <Check className="h-3.5 w-3.5" />}
                         </span>
                         <span
-                          className={`text-sm font-semibold ${
+                          className={`truncate text-sm font-semibold ${
                             task.is_completed ? 'text-slate-400 line-through' : 'text-slate-900'
                           }`}
                         >
                           {task.title}
                         </span>
                       </button>
-                      <Link to="/todos" className="text-xs font-semibold text-sky-700 hover:underline">
+                      <Link
+                        to="/todos"
+                        className="shrink-0 text-xs font-semibold text-sky-700 hover:underline"
+                      >
                         Open
                       </Link>
                     </div>
                   ))}
                 </div>
-              )}
-            </section>
-          )}
+              </section>
+            )}
 
-          {showInventory && (
-            <section className="space-y-2">
-              <h2 className="text-sm font-semibold text-slate-700">
-                Inventory ({searchInventoryResults.length})
-              </h2>
-              {searchInventoryResults.length === 0 ? (
-                <p className="rounded-2xl border border-slate-200 bg-white p-4 text-center text-sm text-slate-500">
-                  No inventory items matching "{search}".
-                </p>
-              ) : (
+            {searchRecipeResults.length > 0 && (
+              <section className="space-y-2">
+                <h2 className="text-sm font-semibold text-slate-700">
+                  Recipes ({searchRecipeResults.length})
+                </h2>
                 <div className="space-y-2">
-                  {searchInventoryResults.map((item) => (
-                    <InventoryItemRow
-                      key={item.id}
-                      item={item}
-                      areaName={areaNameMap.get(item.storage_area_id)}
-                      onEdit={setEditingItem}
-                    />
+                  {searchRecipeResults.map((recipe) => (
+                    <Link
+                      key={recipe.id}
+                      to={`/recipes/${recipe.id}`}
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs hover:border-slate-400"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="truncate text-sm font-semibold text-slate-900">
+                            {recipe.title}
+                          </p>
+                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                            {recipe.category}
+                          </span>
+                        </div>
+                        {recipe.description && (
+                          <p className="mt-0.5 truncate text-xs text-slate-500">
+                            {recipe.description}
+                          </p>
+                        )}
+                      </div>
+                      <span className="shrink-0 text-xs font-semibold text-sky-700">Open</span>
+                    </Link>
                   ))}
                 </div>
-              )}
-            </section>
-          )}
-        </div>
+              </section>
+            )}
+          </div>
+        )
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {/* Inventory Feature Summary Card */}

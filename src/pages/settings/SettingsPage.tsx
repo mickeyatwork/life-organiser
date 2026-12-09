@@ -58,8 +58,9 @@ export function SettingsPage() {
     updatePassword,
     signOut,
   } = useAuth();
-  const { syncStatus, pendingCount, syncNow } = useData();
-  const { canInstall, isInstalled, promptInstall } = usePwaInstall();
+  const { syncStatus, pendingCount, lastSyncError, syncNow } = useData();
+  const { canInstall, isInstalled, platform, promptInstall } = usePwaInstall();
+  const [showInstallHelp, setShowInstallHelp] = useState(false);
 
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(
     typeof window !== 'undefined' && 'Notification' in window
@@ -639,6 +640,11 @@ export function SettingsPage() {
             <p className="text-xs text-slate-500">
               {pendingCount} pending offline change{pendingCount === 1 ? '' : 's'}
             </p>
+            {lastSyncError && (
+              <p className="mt-1 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs text-rose-800">
+                Last sync error: {lastSyncError}
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -650,22 +656,84 @@ export function SettingsPage() {
           </button>
         </div>
 
-        {canInstall && !isInstalled && (
-          <div className="flex items-center justify-between border-t border-slate-100 pt-4">
+        <div className="space-y-3 border-t border-slate-100 pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <p className="text-sm font-medium text-slate-800">Desktop / Home Screen Shortcut</p>
-              <p className="text-xs text-slate-500">Install Life Organiser as a standalone app</p>
+              <p className="text-sm font-medium text-slate-800">Phone / Desktop App Shortcut</p>
+              <p className="text-xs text-slate-500">
+                {isInstalled
+                  ? 'Life Organiser is installed on this device'
+                  : 'Install Life Organiser to your home screen for quick offline access'}
+              </p>
             </div>
-            <button
-              type="button"
-              onClick={() => void promptInstall()}
-              className="flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-sky-700"
-            >
-              <Download className="h-4 w-4" />
-              Install App
-            </button>
+            {isInstalled ? (
+              <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
+                Installed
+              </span>
+            ) : canInstall ? (
+              <button
+                type="button"
+                onClick={() => void promptInstall()}
+                className="flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-sky-700"
+              >
+                <Download className="h-4 w-4" />
+                Install App
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowInstallHelp((v) => !v)}
+                className="flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Download className="h-4 w-4" />
+                {showInstallHelp ? 'Hide Steps' : 'How to Install'}
+              </button>
+            )}
           </div>
-        )}
+
+          {!isInstalled && !canInstall && showInstallHelp && (
+            <div className="rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-3 text-xs text-sky-950 space-y-1.5">
+              {platform === 'ios' ? (
+                <>
+                  <p className="font-semibold">Install on iPhone / iPad:</p>
+                  <ol className="list-decimal space-y-1 pl-4 text-sky-900">
+                    <li>
+                      Tap the <strong>Share</strong> button (square with an arrow) in Safari or Chrome.
+                    </li>
+                    <li>
+                      Scroll down and tap <strong>Add to Home Screen</strong>.
+                    </li>
+                    <li>
+                      Tap <strong>Add</strong> in the top-right corner.
+                    </li>
+                  </ol>
+                </>
+              ) : platform === 'android' ? (
+                <>
+                  <p className="font-semibold">Install on Android:</p>
+                  <ol className="list-decimal space-y-1 pl-4 text-sky-900">
+                    <li>
+                      Open your browser menu (<strong>⋮</strong> in the top-right corner).
+                    </li>
+                    <li>
+                      Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.
+                    </li>
+                    <li>Confirm to place the Life Organiser icon on your home screen.</li>
+                  </ol>
+                </>
+              ) : (
+                <>
+                  <p className="font-semibold">Install on Desktop:</p>
+                  <p className="text-sky-900">
+                    In Chrome or Edge, click the <strong>Install</strong> icon on the right side of the
+                    address bar (or open the browser menu → <strong>Save and share → Install</strong>).
+                    In Safari on Mac, choose <strong>File → Add to Dock</strong>.
+                  </p>
+                </>
+              )}
+            </div>
+          )}
+        </div>
       </section>
 
       {/* Sign Out */}

@@ -1,6 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { Camera, Sparkles, X } from 'lucide-react';
-import { ITEM_CATEGORIES, ITEM_UNITS, type BarcodeProductInfo } from '../../lib/inventoryUtils';
+import {
+  DEFAULT_ITEM_UNIT,
+  ITEM_CATEGORIES,
+  ITEM_UNITS,
+  type BarcodeProductInfo,
+} from '../../lib/inventoryUtils';
 import { useData } from '../../contexts/DataContext';
 import type { InventoryItem } from '../../types/database';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
@@ -25,7 +30,7 @@ export function AddItemModal({
   const [name, setName] = useState(initialItem?.name ?? '');
   const [category, setCategory] = useState(initialItem?.category ?? 'Other');
   const [quantity, setQuantity] = useState(initialItem ? String(initialItem.quantity) : '1');
-  const [unit, setUnit] = useState(initialItem?.unit ?? 'pcs');
+  const [unit, setUnit] = useState(initialItem?.unit ?? DEFAULT_ITEM_UNIT);
   const [minQuantity, setMinQuantity] = useState(
     initialItem ? String(initialItem.min_quantity) : '0',
   );
@@ -232,6 +237,9 @@ export function AddItemModal({
                   onChange={(e) => setUnit(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
                 >
+                  {!ITEM_UNITS.includes(unit as (typeof ITEM_UNITS)[number]) && (
+                    <option value={unit}>{unit}</option>
+                  )}
                   {ITEM_UNITS.map((u) => (
                     <option key={u} value={u}>
                       {u}

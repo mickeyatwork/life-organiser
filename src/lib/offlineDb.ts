@@ -101,7 +101,22 @@ export async function enqueueMutation(mutation: SyncMutation): Promise<void> {
   if (duplicate) {
     await tx.store.delete(duplicate.id);
   }
-  await tx.store.put(mutation);
+  // Preserve original createdAt when coalescing upserts so parent records stay ahead of children
+  const toStore: SyncMutation =
+    duplicate && duplicate.operation === 'upsert' && mutation.operation === 'upsert'
+      ? { ...mutation, createdAt: duplicate.createdAt }
+      : mutation;
+  await tx.store.put(toStore);
+  await tx.done;
+}
+
+export async function clearPendingMutations(householdId: string): Promise<void> {
+  const db = await getOfflineDb();
+  const existing = await db.getAllFromIndex('sync_queue', 'by-household', householdId);
+  const tx = db.transaction('sync_queue', 'readwrite');
+  for (const m of existing) {
+    await tx.store.delete(m.id);
+  }
   await tx.done;
 }
 

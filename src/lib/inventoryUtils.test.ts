@@ -4,6 +4,7 @@ import {
   findMissingLowStockItems,
   formatQuantity,
   getExpiryInfo,
+  isAlreadyOnShoppingList,
   isLowStock,
 } from './inventoryUtils';
 import type { InventoryItem, ShoppingListItem } from '../types/database';
@@ -85,6 +86,42 @@ describe('low stock and shopping list helpers', () => {
     const missing = findMissingLowStockItems(inv, shop);
     expect(missing).toHaveLength(1);
     expect(missing[0].name).toBe('Eggs');
+  });
+
+  it('detects whether an inventory item is already on the unchecked shopping list', () => {
+    const shop: ShoppingListItem[] = [
+      {
+        id: 'shop-1',
+        household_id: 'hh-1',
+        inventory_item_id: 'item-1',
+        target_storage_area_id: 'area-1',
+        name: 'Milk',
+        category: 'Dairy & Eggs',
+        quantity: 1,
+        unit: 'L',
+        is_checked: false,
+        created_at: '2026-11-20T10:00:00Z',
+        updated_at: '2026-11-20T10:00:00Z',
+      },
+      {
+        id: 'shop-2',
+        household_id: 'hh-1',
+        inventory_item_id: null,
+        target_storage_area_id: 'area-1',
+        name: 'Eggs',
+        category: 'Dairy & Eggs',
+        quantity: 6,
+        unit: 'pcs',
+        is_checked: true,
+        created_at: '2026-11-20T10:00:00Z',
+        updated_at: '2026-11-20T10:00:00Z',
+      },
+    ];
+    expect(isAlreadyOnShoppingList({ id: 'item-1', name: 'Whole Milk' }, shop)).toBe(true);
+    expect(isAlreadyOnShoppingList({ id: 'item-99', name: '  milk ' }, shop)).toBe(true);
+    // Checked items do not count as still needing to be bought
+    expect(isAlreadyOnShoppingList({ id: 'item-2', name: 'Eggs' }, shop)).toBe(false);
+    expect(isAlreadyOnShoppingList({ id: 'item-3', name: 'Butter' }, shop)).toBe(false);
   });
 
   it('formats quantities and computes unit step amounts', () => {
