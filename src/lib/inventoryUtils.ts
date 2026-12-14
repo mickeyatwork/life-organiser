@@ -89,11 +89,42 @@ export function getExpiryInfo(expiresOn: string | null, referenceDate = new Date
   return { status: 'fresh', daysRemaining, label: `${daysRemaining}d left` };
 }
 
+/**
+ * Computes the combined stock quantity across all storage areas for items with the same name.
+ */
+export function getTotalStockForItem(
+  item: Pick<InventoryItem, 'name' | 'quantity'>,
+  allInventoryItems?: Pick<InventoryItem, 'name' | 'quantity'>[],
+): number {
+  if (!allInventoryItems || allInventoryItems.length === 0) {
+    return item.quantity;
+  }
+  const normalizedName = item.name.trim().toLowerCase();
+  if (!normalizedName) return item.quantity;
+  let total = 0;
+  let matched = false;
+  for (const other of allInventoryItems) {
+    if (other.name.trim().toLowerCase() === normalizedName) {
+      total += other.quantity;
+      matched = true;
+    }
+  }
+  return matched ? Number(total.toFixed(2)) : item.quantity;
+}
+
 export function isLowStock(
-  item: Pick<InventoryItem, 'quantity' | 'min_quantity' | 'auto_restock'>,
+  item:
+    | Pick<InventoryItem, 'name' | 'quantity' | 'min_quantity' | 'auto_restock'>
+    | Pick<InventoryItem, 'quantity' | 'min_quantity' | 'auto_restock'>,
+  allInventoryItems?: Pick<InventoryItem, 'name' | 'quantity'>[],
 ): boolean {
   if (item.auto_restock === false) return false;
-  return item.min_quantity > 0 && item.quantity <= item.min_quantity;
+  if (item.min_quantity <= 0) return false;
+  const effectiveQty =
+    allInventoryItems && 'name' in item
+      ? getTotalStockForItem(item, allInventoryItems)
+      : item.quantity;
+  return effectiveQty <= item.min_quantity;
 }
 
 export function formatQuantity(quantity: number, unit: string): string {
@@ -108,7 +139,8 @@ export function computeStepAmount(unit: string): number {
 }
 
 /**
- * Checks whether an inventory item is already represented as an unchecked item on the shopping list.
+ * Checks whether an inventory item is already on the shopping list (checked or unchecked).
+ * Checked items still count as on the list until deleted or restocked.
  */
 export function isAlreadyOnShoppingList(
   item: Pick<InventoryItem, 'id' | 'name'>,
@@ -116,9 +148,7 @@ export function isAlreadyOnShoppingList(
 ): boolean {
   const normalizedName = item.name.trim().toLowerCase();
   return shoppingItems.some(
-    (s) =>
-      !s.is_checked &&
-      (s.inventory_item_id === item.id || s.name.trim().toLowerCase() === normalizedName),
+    (s) => s.inventory_item_id === item.id || s.name.trim().toLowerCase() === normalizedName,
   );
 }
 
@@ -234,25 +264,33 @@ export function sortShoppingItemsByCategory(
 }
 
 /**
- * Finds low-stock inventory items that are not already represented on the shopping list.
+ * Finds low-stock inventory items (using combined stock across all storage areas)
+ * that are not already on the shopping list (whether unchecked or checked).
  */
 export function findMissingLowStockItems(
   inventoryItems: InventoryItem[],
   shoppingItems: ShoppingListItem[],
 ): InventoryItem[] {
   const linkedInventoryIds = new Set(
-    shoppingItems.filter((s) => !s.is_checked && s.inventory_item_id).map((s) => s.inventory_item_id!),
+    shoppingItems.filter((s) => s.inventory_item_id).map((s) => s.inventory_item_id!),
   );
-  const activeNames = new Set(
-    shoppingItems.filter((s) => !s.is_checked).map((s) => s.name.trim().toLowerCase()),
-  );
+  const listedNames = new Set(shoppingItems.map((s) => s.name.trim().toLowerCase()));
+  const seenNames = new Set<string>();
 
-  return inventoryItems.filter(
-    (item) =>
-      isLowStock(item) &&
+  const result: InventoryItem[] = [];
+  for (const item of inventoryItems) {
+    const key = item.name.trim().toLowerCase();
+    if (
+      isLowStock(item, inventoryItems) &&
       !linkedInventoryIds.has(item.id) &&
-      !activeNames.has(item.name.trim().toLowerCase()),
-  );
+      !listedNames.has(key) &&
+      !seenNames.has(key)
+    ) {
+      seenNames.add(key);
+      result.push(item);
+    }
+  }
+  return result;
 }
 
 export interface BarcodeProductInfo {

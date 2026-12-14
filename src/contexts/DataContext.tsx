@@ -24,6 +24,7 @@ import {
 import {
   DEFAULT_ITEM_UNIT,
   findDuplicateShoppingItem,
+  getTotalStockForItem,
   isAlreadyOnShoppingList,
   isLowStock,
 } from '../lib/inventoryUtils';
@@ -744,14 +745,21 @@ export function DataProvider({ children }: { children: ReactNode }) {
         updated_at: new Date().toISOString(),
       };
 
-      const wasLow = isLowStock(existing);
-      const nowLow = isLowStock(updated);
+      const wasLow = isLowStock(existing, stateRef.current.inventoryItems);
 
       // When any stock item is marked as 0, remove it from the storage area.
-      // Unless it is a one-off item (auto_restock === false), auto-add it to the shopping list
-      // first (if not already listed).
+      // Unless it is a one-off item (auto_restock === false) or there is still sufficient
+      // stock of the same item in other storage areas, auto-add it to the shopping list.
       if (nextQuantity === 0) {
-        const shouldAutoRestock = updated.auto_restock !== false;
+        const remainingItems = stateRef.current.inventoryItems.filter((i) => i.id !== id);
+        const remainingTotal = getTotalStockForItem(
+          { name: updated.name, quantity: 0 },
+          remainingItems,
+        );
+        const shouldAutoRestock =
+          updated.auto_restock !== false &&
+          (remainingTotal === 0 ||
+            (updated.min_quantity > 0 && remainingTotal <= updated.min_quantity));
         if (
           shouldAutoRestock &&
           canEdit('shopping') &&
@@ -771,12 +779,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
       }
 
       const nextItems = stateRef.current.inventoryItems.map((i) => (i.id === id ? updated : i));
+      const nowLow = isLowStock(updated, nextItems);
       stateRef.current = { ...stateRef.current, inventoryItems: nextItems };
       setInventoryItems(nextItems);
       await persistSnapshot(householdId, stateRef.current);
       await mutate('inventory_items', 'upsert', id, updated as unknown as Record<string, unknown>);
 
-      // Auto-add to the shopping list when an item transitions into low stock.
+      // Auto-add to the shopping list when overall stock across all areas transitions into low stock.
       if (
         nowLow &&
         !wasLow &&

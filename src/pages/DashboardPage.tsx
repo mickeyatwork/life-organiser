@@ -64,7 +64,7 @@ export function DashboardPage() {
   );
 
   const lowStockItems = useMemo(
-    () => inventoryItems.filter((i) => isLowStock(i)),
+    () => inventoryItems.filter((i) => isLowStock(i, inventoryItems)),
     [inventoryItems],
   );
 

@@ -52,7 +52,7 @@ export function InventoryPage() {
         return exp.status === 'expired' || exp.status === 'use_soon';
       }
       if (filter === 'low') {
-        return isLowStock(item);
+        return isLowStock(item, inventoryItems);
       }
       return true;
     });
@@ -178,7 +178,7 @@ export function InventoryPage() {
               const s = getExpiryInfo(i.expires_on).status;
               return s === 'expired' || s === 'use_soon';
             }).length;
-            const lowCount = areaItems.filter((i) => isLowStock(i)).length;
+            const lowCount = areaItems.filter((i) => isLowStock(i, inventoryItems)).length;
 
             return (
               <Link
