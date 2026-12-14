@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
+import { getReminderStatus } from '../lib/reminderUtils';
 
 const NOTIFIED_STORAGE_KEY = 'todo_notified_ids_v1';
 
@@ -23,12 +24,12 @@ function saveNotifiedSet(ids: Set<string>) {
 }
 
 /**
- * Checks pending todo reminders every 60 seconds while the app is open
- * and fires browser Notification API alerts when enabled by the user.
+ * Checks pending todo reminders and active important reminders every 60 seconds
+ * while the app is open and fires browser Notification API alerts when enabled.
  */
 export function useTodoNotifications() {
   const { preferences } = useAuth();
-  const { todoItems } = useData();
+  const { todoItems, importantReminders } = useData();
 
   useEffect(() => {
     if (!preferences.notificationsEnabled) return;
@@ -56,6 +57,22 @@ export function useTodoNotifications() {
         }
       }
 
+      for (const rem of importantReminders) {
+        const info = getReminderStatus(rem);
+        if (!info.isPromptActive) continue;
+
+        const key = `important:${rem.id}:${rem.due_date}:${rem.remind_on ?? ''}:${rem.snoozed_until ?? ''}`;
+        if (!notified.has(key)) {
+          const details = [rem.provider, info.label, rem.cost].filter(Boolean).join(' • ');
+          new Notification(`Important Reminder: ${rem.title}`, {
+            body: details || rem.notes || `Due ${rem.due_date}`,
+            icon: '/icon.svg',
+          });
+          notified.add(key);
+          changed = true;
+        }
+      }
+
       if (changed) {
         saveNotifiedSet(notified);
       }
@@ -64,5 +81,5 @@ export function useTodoNotifications() {
     checkReminders();
     const interval = window.setInterval(checkReminders, 60_000);
     return () => window.clearInterval(interval);
-  }, [preferences.notificationsEnabled, todoItems]);
+  }, [preferences.notificationsEnabled, todoItems, importantReminders]);
 }

@@ -79,6 +79,7 @@ describe('visible tabs helpers', () => {
         shopping: false,
         todos: true,
         recipes: false,
+        reminders: false,
       }),
     ).toBe('/todos');
     expect(
@@ -88,7 +89,8 @@ describe('visible tabs helpers', () => {
         shopping: false,
         todos: true,
         recipes: true,
+        reminders: true,
       }),
-    ).toBe(4);
+    ).toBe(5);
   });
 });

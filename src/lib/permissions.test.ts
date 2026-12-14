@@ -14,6 +14,7 @@ describe('permissions helpers', () => {
     shopping: 'edit',
     todos: 'none',
     recipes: 'view',
+    reminders: 'none',
   };
 
   it('grants owners full view and edit access regardless of permissions object', () => {
@@ -24,6 +25,7 @@ describe('permissions helpers', () => {
       shopping: 'edit',
       todos: 'edit',
       recipes: 'edit',
+      reminders: 'edit',
     });
   });
 
@@ -46,6 +48,7 @@ describe('permissions helpers', () => {
       shopping: 'none',
       todos: 'none',
       recipes: 'none',
+      reminders: 'none',
     });
   });
 });

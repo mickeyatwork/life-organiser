@@ -24,11 +24,13 @@ import {
 import { DEFAULT_ITEM_UNIT, isAlreadyOnShoppingList, isLowStock } from '../lib/inventoryUtils';
 import { useAuth } from './AuthContext';
 import type {
+  ImportantReminder,
   InventoryItem,
   ItemPreset,
   Recipe,
   RecipeIngredient,
   RecipeStep,
+  ReminderRecurrence,
   ShoppingListItem,
   StorageArea,
   StorageAreaType,
@@ -59,6 +61,7 @@ interface DataContextValue {
   shoppingListItems: ShoppingListItem[];
   todoItems: TodoItem[];
   recipes: Recipe[];
+  importantReminders: ImportantReminder[];
   loading: boolean;
   isOnline: boolean;
   pendingCount: number;
@@ -145,6 +148,27 @@ interface DataContextValue {
     patch: Partial<Omit<Recipe, 'id' | 'household_id' | 'created_by' | 'created_at'>>,
   ) => Promise<void>;
   deleteRecipe: (id: string) => Promise<void>;
+  addReminder: (input: {
+    title: string;
+    category?: string;
+    due_date: string;
+    remind_on?: string | null;
+    recurrence?: ReminderRecurrence;
+    recurrence_months?: number | null;
+    provider?: string | null;
+    reference_number?: string | null;
+    cost?: string | null;
+    url?: string | null;
+    notes?: string | null;
+    is_personal?: boolean;
+  }) => Promise<ImportantReminder>;
+  updateReminder: (
+    id: string,
+    patch: Partial<Omit<ImportantReminder, 'id' | 'household_id' | 'created_by' | 'created_at'>>,
+  ) => Promise<void>;
+  snoozeReminder: (id: string, snoozedUntil: string | null) => Promise<void>;
+  archiveReminder: (id: string, isArchived: boolean) => Promise<void>;
+  deleteReminder: (id: string) => Promise<void>;
 }
 
 const DataContext = createContext<DataContextValue | null>(null);
@@ -159,6 +183,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [shoppingListItems, setShoppingListItems] = useState<ShoppingListItem[]>([]);
   const [todoItems, setTodoItems] = useState<TodoItem[]>([]);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [importantReminders, setImportantReminders] = useState<ImportantReminder[]>([]);
   const [loading, setLoading] = useState(true);
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [pendingCount, setPendingCount] = useState(0);
@@ -173,6 +198,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     shoppingListItems,
     todoItems,
     recipes,
+    importantReminders,
   });
   stateRef.current = {
     storageAreas,
@@ -181,6 +207,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     shoppingListItems,
     todoItems,
     recipes,
+    importantReminders,
   };
 
   const persistSnapshot = useCallback(
@@ -193,6 +220,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         shoppingListItems: ShoppingListItem[];
         todoItems: TodoItem[];
         recipes: Recipe[];
+        importantReminders: ImportantReminder[];
       },
     ) => {
       await saveHouseholdSnapshot({
@@ -213,41 +241,48 @@ export function DataProvider({ children }: { children: ReactNode }) {
     async (hid: string) => {
       if (!isSupabaseConfigured || !navigator.onLine) return;
 
-      const [areasRes, itemsRes, presetsRes, shoppingRes, todosRes, recipesRes] = await Promise.all([
-        supabase
-          .from('storage_areas')
-          .select('*')
-          .eq('household_id', hid)
-          .order('sort_order', { ascending: true })
-          .order('created_at', { ascending: true }),
-        supabase
-          .from('inventory_items')
-          .select('*')
-          .eq('household_id', hid)
-          .order('name', { ascending: true }),
-        supabase
-          .from('item_presets')
-          .select('*')
-          .eq('household_id', hid)
-          .order('name', { ascending: true }),
-        supabase
-          .from('shopping_list_items')
-          .select('*')
-          .eq('household_id', hid)
-          .order('is_checked', { ascending: true })
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('todo_items')
-          .select('*')
-          .eq('household_id', hid)
-          .order('is_completed', { ascending: true })
-          .order('created_at', { ascending: false }),
-        supabase
-          .from('recipes')
-          .select('*')
-          .eq('household_id', hid)
-          .order('updated_at', { ascending: false }),
-      ]);
+      const [areasRes, itemsRes, presetsRes, shoppingRes, todosRes, recipesRes, remindersRes] =
+        await Promise.all([
+          supabase
+            .from('storage_areas')
+            .select('*')
+            .eq('household_id', hid)
+            .order('sort_order', { ascending: true })
+            .order('created_at', { ascending: true }),
+          supabase
+            .from('inventory_items')
+            .select('*')
+            .eq('household_id', hid)
+            .order('name', { ascending: true }),
+          supabase
+            .from('item_presets')
+            .select('*')
+            .eq('household_id', hid)
+            .order('name', { ascending: true }),
+          supabase
+            .from('shopping_list_items')
+            .select('*')
+            .eq('household_id', hid)
+            .order('is_checked', { ascending: true })
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('todo_items')
+            .select('*')
+            .eq('household_id', hid)
+            .order('is_completed', { ascending: true })
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('recipes')
+            .select('*')
+            .eq('household_id', hid)
+            .order('updated_at', { ascending: false }),
+          supabase
+            .from('important_reminders')
+            .select('*')
+            .eq('household_id', hid)
+            .order('is_archived', { ascending: true })
+            .order('due_date', { ascending: true }),
+        ]);
 
       if (areasRes.error || itemsRes.error || presetsRes.error || shoppingRes.error) {
         return;
@@ -260,6 +295,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
         shoppingListItems: (shoppingRes.data ?? []) as ShoppingListItem[],
         todoItems: todosRes.error ? stateRef.current.todoItems : ((todosRes.data ?? []) as TodoItem[]),
         recipes: recipesRes.error ? stateRef.current.recipes : ((recipesRes.data ?? []) as Recipe[]),
+        importantReminders: remindersRes.error
+          ? stateRef.current.importantReminders
+          : ((remindersRes.data ?? []) as ImportantReminder[]),
       };
 
       const pending = await getPendingMutations(hid);
@@ -273,6 +311,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setTodoItems(next.todoItems);
       setRecipes(next.recipes);
       setPendingCount(pending.length);
+      setImportantReminders(next.importantReminders);
       await persistSnapshot(hid, next);
     },
     [persistSnapshot],
@@ -303,6 +342,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         shoppingListItems: [],
         todoItems: [],
         recipes: [],
+        importantReminders: [],
       };
       stateRef.current = empty;
       setStorageAreas([]);
@@ -311,6 +351,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setShoppingListItems([]);
       setTodoItems([]);
       setRecipes([]);
+      setImportantReminders([]);
       setPendingCount(0);
       setLastSyncError(null);
       setLoading(false);
@@ -334,6 +375,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
             shoppingListItems: snapshot?.shoppingListItems ?? [],
             todoItems: snapshot?.todoItems ?? [],
             recipes: snapshot?.recipes ?? [],
+            importantReminders: snapshot?.importantReminders ?? [],
           };
           const merged = applyPendingMutationsToData(base, pending);
           stateRef.current = merged;
@@ -343,6 +385,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
           setShoppingListItems(merged.shoppingListItems);
           setTodoItems(merged.todoItems);
           setRecipes(merged.recipes);
+          setImportantReminders(merged.importantReminders);
         }
         setPendingCount(pending.length);
         setLoading(false);
@@ -398,6 +441,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'recipes', filter: `household_id=eq.${householdId}` },
+        () => void fetchFromSupabase(householdId),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'important_reminders', filter: `household_id=eq.${householdId}` },
         () => void fetchFromSupabase(householdId),
       )
       .subscribe();
@@ -967,6 +1015,102 @@ export function DataProvider({ children }: { children: ReactNode }) {
     [householdId, persistSnapshot, mutate],
   );
 
+  const addReminder: DataContextValue['addReminder'] = useCallback(
+    async (input) => {
+      if (!householdId || !user) throw new Error('No active household or user');
+      const now = new Date().toISOString();
+      const reminder: ImportantReminder = {
+        id: crypto.randomUUID(),
+        household_id: householdId,
+        created_by: user.id,
+        title: input.title.trim(),
+        category: input.category || 'Subscriptions',
+        due_date: input.due_date,
+        remind_on: input.remind_on || null,
+        recurrence: input.recurrence ?? 'none',
+        recurrence_months:
+          input.recurrence === 'custom_months' ? (input.recurrence_months ?? 12) : null,
+        provider: input.provider?.trim() || null,
+        reference_number: input.reference_number?.trim() || null,
+        cost: input.cost?.trim() || null,
+        url: input.url?.trim() || null,
+        notes: input.notes?.trim() || null,
+        is_personal: input.is_personal ?? true,
+        is_archived: false,
+        snoozed_until: null,
+        created_at: now,
+        updated_at: now,
+      };
+      const nextReminders = [reminder, ...stateRef.current.importantReminders];
+      stateRef.current = { ...stateRef.current, importantReminders: nextReminders };
+      setImportantReminders(nextReminders);
+      await persistSnapshot(householdId, stateRef.current);
+      await mutate(
+        'important_reminders',
+        'upsert',
+        reminder.id,
+        reminder as unknown as Record<string, unknown>,
+      );
+      return reminder;
+    },
+    [householdId, user, persistSnapshot, mutate],
+  );
+
+  const updateReminder: DataContextValue['updateReminder'] = useCallback(
+    async (id, patch) => {
+      if (!householdId) return;
+      const existing = stateRef.current.importantReminders.find((r) => r.id === id);
+      if (!existing) return;
+      const updated: ImportantReminder = {
+        ...existing,
+        ...patch,
+        updated_at: new Date().toISOString(),
+      };
+      const nextReminders = stateRef.current.importantReminders.map((r) =>
+        r.id === id ? updated : r,
+      );
+      stateRef.current = { ...stateRef.current, importantReminders: nextReminders };
+      setImportantReminders(nextReminders);
+      await persistSnapshot(householdId, stateRef.current);
+      await mutate(
+        'important_reminders',
+        'upsert',
+        id,
+        updated as unknown as Record<string, unknown>,
+      );
+    },
+    [householdId, persistSnapshot, mutate],
+  );
+
+  const snoozeReminder: DataContextValue['snoozeReminder'] = useCallback(
+    async (id, snoozedUntil) => {
+      await updateReminder(id, { snoozed_until: snoozedUntil });
+    },
+    [updateReminder],
+  );
+
+  const archiveReminder: DataContextValue['archiveReminder'] = useCallback(
+    async (id, isArchived) => {
+      await updateReminder(id, {
+        is_archived: isArchived,
+        snoozed_until: null,
+      });
+    },
+    [updateReminder],
+  );
+
+  const deleteReminder: DataContextValue['deleteReminder'] = useCallback(
+    async (id) => {
+      if (!householdId) return;
+      const nextReminders = stateRef.current.importantReminders.filter((r) => r.id !== id);
+      stateRef.current = { ...stateRef.current, importantReminders: nextReminders };
+      setImportantReminders(nextReminders);
+      await persistSnapshot(householdId, stateRef.current);
+      await mutate('important_reminders', 'delete', id);
+    },
+    [householdId, persistSnapshot, mutate],
+  );
+
   const syncStatus: SyncStatus = !isOnline
     ? 'offline'
     : syncing
@@ -984,6 +1128,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         shoppingListItems,
         todoItems,
         recipes,
+        importantReminders,
         loading,
         isOnline,
         pendingCount,
@@ -1011,6 +1156,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
         addRecipe,
         updateRecipe,
         deleteRecipe,
+        addReminder,
+        updateReminder,
+        snoozeReminder,
+        archiveReminder,
+        deleteReminder,
       }}
     >
       {children}

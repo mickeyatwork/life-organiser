@@ -6,6 +6,7 @@ import {
   type SyncTable,
 } from './offlineDb';
 import type {
+  ImportantReminder,
   InventoryItem,
   ItemPreset,
   Recipe,
@@ -27,6 +28,7 @@ export interface HouseholdDataSet {
   shoppingListItems: ShoppingListItem[];
   todoItems: TodoItem[];
   recipes: Recipe[];
+  importantReminders: ImportantReminder[];
 }
 
 const UPSERT_TABLE_RANK: Record<SyncTable, number> = {
@@ -35,6 +37,7 @@ const UPSERT_TABLE_RANK: Record<SyncTable, number> = {
   item_presets: 1,
   todo_items: 1,
   recipes: 1,
+  important_reminders: 1,
   shopping_list_items: 2,
 };
 
@@ -44,6 +47,7 @@ const DELETE_TABLE_RANK: Record<SyncTable, number> = {
   item_presets: 1,
   todo_items: 1,
   recipes: 1,
+  important_reminders: 1,
   storage_areas: 2,
 };
 
@@ -116,6 +120,7 @@ export function applyPendingMutationsToData(
   let shoppingListItems = [...base.shoppingListItems];
   let todoItems = [...base.todoItems];
   let recipes = [...base.recipes];
+  let importantReminders = [...base.importantReminders];
 
   const chronological = [...mutations].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
@@ -143,6 +148,12 @@ export function applyPendingMutationsToData(
         case 'recipes':
           recipes = upsertById(recipes, m.payload as unknown as Recipe);
           break;
+        case 'important_reminders':
+          importantReminders = upsertById(
+            importantReminders,
+            m.payload as unknown as ImportantReminder,
+          );
+          break;
       }
     } else if (m.operation === 'delete') {
       switch (m.table) {
@@ -165,6 +176,9 @@ export function applyPendingMutationsToData(
         case 'recipes':
           recipes = recipes.filter((r) => r.id !== m.recordId);
           break;
+        case 'important_reminders':
+          importantReminders = importantReminders.filter((r) => r.id !== m.recordId);
+          break;
       }
     }
   }
@@ -182,6 +196,7 @@ export function applyPendingMutationsToData(
       Number(a.is_completed) - Number(b.is_completed) || b.created_at.localeCompare(a.created_at),
   );
   recipes.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  importantReminders.sort((a, b) => a.due_date.localeCompare(b.due_date));
 
   return {
     storageAreas,
@@ -190,6 +205,7 @@ export function applyPendingMutationsToData(
     shoppingListItems,
     todoItems,
     recipes,
+    importantReminders,
   };
 }
 
