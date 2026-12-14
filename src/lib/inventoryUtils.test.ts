@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeStepAmount,
+  findDuplicateShoppingItem,
   findMissingLowStockItems,
   formatQuantity,
+  getAllCategories,
   getExpiryInfo,
   isAlreadyOnShoppingList,
+  isBuiltInCategory,
   isLowStock,
+  sortShoppingItemsByCategory,
 } from './inventoryUtils';
 import type { InventoryItem, ShoppingListItem } from '../types/database';
 
@@ -122,6 +126,84 @@ describe('low stock and shopping list helpers', () => {
     // Checked items do not count as still needing to be bought
     expect(isAlreadyOnShoppingList({ id: 'item-2', name: 'Eggs' }, shop)).toBe(false);
     expect(isAlreadyOnShoppingList({ id: 'item-3', name: 'Butter' }, shop)).toBe(false);
+  });
+
+  it('finds duplicate unchecked shopping items and sorts shopping items by item type', () => {
+    const items: ShoppingListItem[] = [
+      {
+        id: 's1',
+        household_id: 'hh-1',
+        inventory_item_id: null,
+        target_storage_area_id: null,
+        name: 'Pasta',
+        category: 'Dry Goods',
+        quantity: 1,
+        unit: 'packs',
+        is_checked: false,
+        created_at: '2026-11-20T10:00:00Z',
+        updated_at: '2026-11-20T10:00:00Z',
+      },
+      {
+        id: 's2',
+        household_id: 'hh-1',
+        inventory_item_id: null,
+        target_storage_area_id: null,
+        name: 'Apples',
+        category: 'Produce',
+        quantity: 1,
+        unit: 'bags',
+        is_checked: false,
+        created_at: '2026-11-20T10:01:00Z',
+        updated_at: '2026-11-20T10:01:00Z',
+      },
+      {
+        id: 's3',
+        household_id: 'hh-1',
+        inventory_item_id: null,
+        target_storage_area_id: null,
+        name: 'Milk',
+        category: 'Dairy & Eggs',
+        quantity: 2,
+        unit: 'L',
+        is_checked: false,
+        created_at: '2026-11-20T10:02:00Z',
+        updated_at: '2026-11-20T10:02:00Z',
+      },
+      {
+        id: 's4',
+        household_id: 'hh-1',
+        inventory_item_id: null,
+        target_storage_area_id: null,
+        name: 'Bananas',
+        category: 'Produce',
+        quantity: 1,
+        unit: 'packs',
+        is_checked: true,
+        created_at: '2026-11-20T10:03:00Z',
+        updated_at: '2026-11-20T10:03:00Z',
+      },
+    ];
+
+    expect(findDuplicateShoppingItem({ name: '  milk ' }, items)?.id).toBe('s3');
+    // Checked items should not dedupe against new additions
+    expect(findDuplicateShoppingItem({ name: 'Bananas' }, items)).toBeNull();
+
+    const sorted = sortShoppingItemsByCategory(items.filter((i) => !i.is_checked));
+    expect(sorted.map((i) => i.name)).toEqual(['Apples', 'Milk', 'Pasta']);
+
+    const customSorted = sortShoppingItemsByCategory(
+      items.filter((i) => !i.is_checked),
+      ['Dry Goods', 'Produce', 'Dairy & Eggs'],
+    );
+    expect(customSorted.map((i) => i.name)).toEqual(['Pasta', 'Apples', 'Milk']);
+
+    expect(isBuiltInCategory('Produce')).toBe(true);
+    expect(isBuiltInCategory('Toiletries')).toBe(false);
+    const allCats = getAllCategories(['Toiletries', 'Pet Food'], ['Toiletries', 'Bakery']);
+    expect(allCats[0]).toBe('Toiletries');
+    expect(allCats[1]).toBe('Bakery');
+    expect(allCats).toContain('Pet Food');
+    expect(allCats).toContain('Produce');
   });
 
   it('formats quantities and computes unit step amounts', () => {

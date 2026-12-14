@@ -21,7 +21,12 @@ import {
   extractSyncErrorMessage,
   flushSyncQueue,
 } from '../lib/syncEngine';
-import { DEFAULT_ITEM_UNIT, isAlreadyOnShoppingList, isLowStock } from '../lib/inventoryUtils';
+import {
+  DEFAULT_ITEM_UNIT,
+  findDuplicateShoppingItem,
+  isAlreadyOnShoppingList,
+  isLowStock,
+} from '../lib/inventoryUtils';
 import { useAuth } from './AuthContext';
 import type {
   ImportantReminder,
@@ -96,6 +101,15 @@ interface DataContextValue {
     default_min_quantity?: number;
     default_storage_area_id?: string | null;
   }) => Promise<void>;
+  updatePreset: (
+    id: string,
+    patch: Partial<
+      Pick<
+        ItemPreset,
+        'name' | 'category' | 'default_unit' | 'default_min_quantity' | 'default_storage_area_id'
+      >
+    >,
+  ) => Promise<void>;
   deletePreset: (id: string) => Promise<void>;
   addShoppingItem: (input: {
     name: string;
@@ -104,7 +118,7 @@ interface DataContextValue {
     unit?: string;
     inventory_item_id?: string | null;
     target_storage_area_id?: string | null;
-  }) => Promise<void>;
+  }) => Promise<'added' | 'incremented'>;
   updateShoppingItem: (
     id: string,
     patch: Partial<
@@ -597,14 +611,50 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const addShoppingItem: DataContextValue['addShoppingItem'] = useCallback(
     async (input) => {
-      if (!householdId) return;
+      if (!householdId) return 'added';
+      const trimmedName = input.name.trim();
       const now = new Date().toISOString();
+
+      // Dedupe against existing unchecked items on the shopping list: increment by requested quantity (default +1)
+      const existing = findDuplicateShoppingItem(
+        { name: trimmedName, inventory_item_id: input.inventory_item_id },
+        stateRef.current.shoppingListItems,
+      );
+      if (existing) {
+        const incrementBy = input.quantity && input.quantity > 0 ? input.quantity : 1;
+        const updated: ShoppingListItem = {
+          ...existing,
+          quantity: Number((existing.quantity + incrementBy).toFixed(2)),
+          inventory_item_id: existing.inventory_item_id ?? input.inventory_item_id ?? null,
+          target_storage_area_id:
+            existing.target_storage_area_id ?? input.target_storage_area_id ?? null,
+          category:
+            existing.category === 'Other' && input.category && input.category !== 'Other'
+              ? input.category
+              : existing.category,
+          updated_at: now,
+        };
+        const nextShopping = stateRef.current.shoppingListItems.map((s) =>
+          s.id === existing.id ? updated : s,
+        );
+        stateRef.current = { ...stateRef.current, shoppingListItems: nextShopping };
+        setShoppingListItems(nextShopping);
+        await persistSnapshot(householdId, stateRef.current);
+        await mutate(
+          'shopping_list_items',
+          'upsert',
+          existing.id,
+          updated as unknown as Record<string, unknown>,
+        );
+        return 'incremented';
+      }
+
       const item: ShoppingListItem = {
         id: crypto.randomUUID(),
         household_id: householdId,
         inventory_item_id: input.inventory_item_id ?? null,
         target_storage_area_id: input.target_storage_area_id ?? null,
-        name: input.name.trim(),
+        name: trimmedName,
         category: input.category || 'Other',
         quantity: Math.max(1, input.quantity ?? 1),
         unit: input.unit || DEFAULT_ITEM_UNIT,
@@ -622,6 +672,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         item.id,
         item as unknown as Record<string, unknown>,
       );
+      return 'added';
     },
     [householdId, persistSnapshot, mutate],
   );
@@ -765,6 +816,31 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setItemPresets(nextPresets);
       await persistSnapshot(householdId, stateRef.current);
       await mutate('item_presets', 'upsert', preset.id, preset as unknown as Record<string, unknown>);
+    },
+    [householdId, persistSnapshot, mutate],
+  );
+
+  const updatePreset: DataContextValue['updatePreset'] = useCallback(
+    async (id, patch) => {
+      if (!householdId) return;
+      const existing = stateRef.current.itemPresets.find((p) => p.id === id);
+      if (!existing) return;
+      const updated: ItemPreset = {
+        ...existing,
+        ...patch,
+        name: patch.name !== undefined ? patch.name.trim() : existing.name,
+        default_min_quantity:
+          patch.default_min_quantity !== undefined
+            ? Math.max(0, patch.default_min_quantity)
+            : existing.default_min_quantity,
+      };
+      const nextPresets = stateRef.current.itemPresets
+        .map((p) => (p.id === id ? updated : p))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      stateRef.current = { ...stateRef.current, itemPresets: nextPresets };
+      setItemPresets(nextPresets);
+      await persistSnapshot(householdId, stateRef.current);
+      await mutate('item_presets', 'upsert', id, updated as unknown as Record<string, unknown>);
     },
     [householdId, persistSnapshot, mutate],
   );
@@ -1143,6 +1219,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         updateInventoryItem,
         deleteInventoryItem,
         savePreset,
+        updatePreset,
         deletePreset,
         addShoppingItem,
         updateShoppingItem,

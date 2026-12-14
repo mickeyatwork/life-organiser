@@ -16,6 +16,7 @@ export default defineConfig(({ mode }) => {
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'],
         manifest: {
+          id: base,
           name: 'Life Organiser',
           short_name: 'LifeOrg',
           description: 'Household kitchen inventory, shopping list, and life organiser',
@@ -51,6 +52,9 @@ export default defineConfig(({ mode }) => {
               purpose: 'any',
             },
           ],
+        },
+        devOptions: {
+          enabled: true,
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],

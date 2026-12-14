@@ -41,6 +41,8 @@ export interface VisibleTabsPreferences {
 export interface UserPreferences {
   visibleTabs: VisibleTabsPreferences;
   notificationsEnabled: boolean;
+  shoppingCategoryOrder?: string[];
+  customCategories?: string[];
 }
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
@@ -165,6 +167,8 @@ export interface RecipeIngredient {
   quantity: number | null;
   unit: string;
   notes?: string;
+  /** Optional override for what item to check in inventory / add to the shopping list (e.g. "Eggs" for "egg yolk"). */
+  shop_as?: string;
 }
 
 export interface RecipeStep {

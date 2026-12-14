@@ -19,6 +19,7 @@ import {
 } from '../../lib/inventoryUtils';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
+import { SortableList } from '../common/SortableList';
 import { getStorageAreaLabel } from './StorageAreaBadge';
 import type { InventoryItem, StorageArea } from '../../types/database';
 
@@ -476,7 +477,7 @@ export function InventoryReportTable({ search, onEdit }: InventoryReportTablePro
         <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-3.5">
           <div className="mb-2 flex items-center justify-between">
             <p className="text-xs font-semibold text-sky-950">
-              Storage Area Display Order (saved automatically)
+              Drag to reorder storage areas (saved automatically)
             </p>
             <button
               type="button"
@@ -486,38 +487,21 @@ export function InventoryReportTable({ search, onEdit }: InventoryReportTablePro
               Done
             </button>
           </div>
-          <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-            {storageAreas.map((area, idx) => (
-              <div
-                key={area.id}
-                className="flex items-center justify-between gap-2 rounded-xl border border-sky-200 bg-white px-3 py-1.5 text-xs"
-              >
-                <span className="truncate font-medium text-slate-800">
-                  {idx + 1}. {area.name}
+          <SortableList
+            items={storageAreas}
+            getKey={(a) => a.id}
+            getLabel={(a) => a.name}
+            onReorder={(nextAreas) => reorderStorageAreas(nextAreas.map((a) => a.id))}
+            renderContent={(area, idx) => (
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="w-5 text-[11px] font-semibold text-slate-400">{idx + 1}.</span>
+                <span className="truncate font-medium text-slate-800">{area.name}</span>
+                <span className="shrink-0 text-[11px] text-slate-400">
+                  {getStorageAreaLabel(area.type)}
                 </span>
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={idx === 0}
-                    onClick={() => void handleMoveArea(area.id, -1)}
-                    aria-label={`Move ${area.name} up`}
-                    className="rounded p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-30"
-                  >
-                    <ArrowUp className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={idx === storageAreas.length - 1}
-                    onClick={() => void handleMoveArea(area.id, 1)}
-                    aria-label={`Move ${area.name} down`}
-                    className="rounded p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-30"
-                  >
-                    <ArrowDown className="h-3.5 w-3.5" />
-                  </button>
-                </div>
               </div>
-            ))}
-          </div>
+            )}
+          />
         </div>
       )}
 

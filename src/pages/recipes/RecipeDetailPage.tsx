@@ -14,9 +14,12 @@ import {
 } from 'lucide-react';
 import {
   formatIngredient,
+  getIngredientShopName,
   matchIngredientInInventory,
+  matchIngredientOnShoppingList,
   scaleIngredientQuantity,
 } from '../../lib/recipeParser';
+import { DEFAULT_ITEM_UNIT } from '../../lib/inventoryUtils';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
 import { useWakeLock } from '../../hooks/useWakeLock';
@@ -28,26 +31,49 @@ export function RecipeDetailPage() {
   const { canEdit } = useAuth();
   const canEditRecipes = canEdit('recipes');
   const canEditShopping = canEdit('shopping');
-  const { recipes, inventoryItems, deleteRecipe, addShoppingItem } = useData();
+  const {
+    recipes,
+    inventoryItems,
+    itemPresets,
+    shoppingListItems,
+    updateRecipe,
+    deleteRecipe,
+    addShoppingItem,
+  } = useData();
   const wakeLock = useWakeLock();
 
   const recipe = recipes.find((r) => r.id === recipeId);
   const [servings, setServings] = useState<number | null>(null);
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
   const [editing, setEditing] = useState(false);
+  const [mappingIngId, setMappingIngId] = useState<string | null>(null);
+  const [mappingDraft, setMappingDraft] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
 
   const activeServings = servings ?? recipe?.servings ?? 2;
 
+  const knownShopItems = useMemo(() => {
+    const names = new Set<string>();
+    for (const p of itemPresets) names.add(p.name);
+    for (const i of inventoryItems) names.add(i.name);
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [itemPresets, inventoryItems]);
+
   const ingredientMatches = useMemo(() => {
     if (!recipe) return [];
-    return recipe.ingredients.map((ing) => ({
-      ing,
-      inStock: matchIngredientInInventory(ing.name, inventoryItems),
-    }));
-  }, [recipe, inventoryItems]);
+    return recipe.ingredients.map((ing) => {
+      const shopName = getIngredientShopName(ing);
+      return {
+        ing,
+        shopName,
+        inStock: matchIngredientInInventory(shopName, inventoryItems),
+        onList: matchIngredientOnShoppingList(shopName, shoppingListItems),
+      };
+    });
+  }, [recipe, inventoryItems, shoppingListItems]);
 
-  const missingIngredients = ingredientMatches.filter((m) => !m.inStock);
+  const missingFromInventory = ingredientMatches.filter((m) => !m.inStock);
+  const hasSomeInStock = missingFromInventory.length < ingredientMatches.length;
 
   if (!recipe) {
     return (
@@ -69,17 +95,43 @@ export function RecipeDetailPage() {
     navigate('/recipes', { replace: true });
   };
 
-  const handleAddMissingToShopping = async () => {
-    const toAdd = missingIngredients.length > 0 ? missingIngredients : ingredientMatches;
-    for (const { ing } of toAdd) {
+  const handleSaveShopAs = async (ingId: string) => {
+    const cleaned = mappingDraft.trim() || undefined;
+    const nextIngredients = recipe.ingredients.map((ing) =>
+      ing.id === ingId ? { ...ing, shop_as: cleaned } : ing,
+    );
+    await updateRecipe(recipe.id, { ingredients: nextIngredients });
+    setMappingIngId(null);
+    setMappingDraft('');
+  };
+
+  const handleAddIngredientsToShopping = async (mode: 'missing' | 'all') => {
+    const toAdd = mode === 'missing' ? missingFromInventory : ingredientMatches;
+    if (toAdd.length === 0) return;
+
+    for (const { ing, shopName } of toAdd) {
+      const matchedPreset = itemPresets.find(
+        (p) => p.name.trim().toLowerCase() === shopName.toLowerCase(),
+      );
+      const matchedInv = !matchedPreset
+        ? inventoryItems.find((i) => i.name.trim().toLowerCase() === shopName.toLowerCase())
+        : undefined;
       const scaled = scaleIngredientQuantity(ing.quantity, recipe.servings, activeServings);
+      const amount = scaled && scaled > 0 ? scaled : 1;
       await addShoppingItem({
-        name: ing.name,
-        quantity: scaled && scaled > 0 ? scaled : 1,
-        unit: ing.unit || 'pcs',
+        name: shopName,
+        category: matchedPreset?.category ?? matchedInv?.category ?? 'Other',
+        quantity: amount,
+        unit: ing.unit || matchedPreset?.default_unit || matchedInv?.unit || DEFAULT_ITEM_UNIT,
+        target_storage_area_id:
+          matchedPreset?.default_storage_area_id ?? matchedInv?.storage_area_id ?? null,
       });
     }
-    setNotice(`Added ${toAdd.length} ingredient(s) to your Shopping List.`);
+    setNotice(
+      mode === 'missing'
+        ? `Added ${toAdd.length} missing ingredient(s) to your Shopping List.`
+        : `Added all ${toAdd.length} ingredient(s) to your Shopping List.`,
+    );
   };
 
   return (
@@ -195,36 +247,137 @@ export function RecipeDetailPage() {
           {ingredientMatches.length === 0 ? (
             <p className="text-xs text-slate-500">No ingredients listed.</p>
           ) : (
-            <ul className="space-y-2 text-sm">
-              {ingredientMatches.map(({ ing, inStock }) => (
-                <li
-                  key={ing.id}
-                  className="flex items-start justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2"
-                >
-                  <span className="text-slate-800">
-                    {formatIngredient(ing, recipe.servings, activeServings)}
-                  </span>
-                  {inStock && (
-                    <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
-                      In stock
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <>
+              <datalist id="recipe-detail-shop-as">
+                {knownShopItems.map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
+              <ul className="space-y-2 text-sm">
+                {ingredientMatches.map(({ ing, inStock, onList }) => {
+                  const isMapping = mappingIngId === ing.id;
+                  return (
+                    <li key={ing.id} className="space-y-1.5 rounded-xl bg-slate-50 px-3 py-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <span className="text-slate-800">
+                            {formatIngredient(ing, recipe.servings, activeServings)}
+                          </span>
+                          {ing.shop_as && !isMapping && (
+                            <p className="text-[11px] text-slate-500">
+                              Shops as:{' '}
+                              <span className="font-semibold text-slate-700">{ing.shop_as}</span>
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {inStock && (
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                              In stock
+                            </span>
+                          )}
+                          {!inStock && onList && (
+                            <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-800">
+                              On list
+                            </span>
+                          )}
+                          {canEditRecipes && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isMapping) {
+                                  setMappingIngId(null);
+                                } else {
+                                  setMappingIngId(ing.id);
+                                  setMappingDraft(ing.shop_as ?? '');
+                                }
+                              }}
+                              title="Define how to shop for this ingredient"
+                              className="rounded-md px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 hover:bg-slate-200 hover:text-slate-800"
+                            >
+                              {ing.shop_as ? 'Edit' : 'Shop as'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {isMapping && (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void handleSaveShopAs(ing.id);
+                          }}
+                          className="flex items-center gap-1.5 pt-1"
+                        >
+                          <input
+                            type="text"
+                            list="recipe-detail-shop-as"
+                            autoFocus
+                            value={mappingDraft}
+                            onChange={(e) => setMappingDraft(e.target.value)}
+                            placeholder="e.g. Eggs (leave blank to reset)"
+                            className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs outline-none focus:border-slate-900"
+                          />
+                          <button
+                            type="submit"
+                            className="rounded-lg bg-slate-900 px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-800"
+                          >
+                            Save
+                          </button>
+                        </form>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
           )}
 
           {canEditShopping && ingredientMatches.length > 0 && (
-            <button
-              type="button"
-              onClick={() => void handleAddMissingToShopping()}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
-            >
-              <ShoppingCart className="h-3.5 w-3.5" />
-              {missingIngredients.length > 0
-                ? `Add ${missingIngredients.length} Missing to Shopping List`
-                : 'Add All to Shopping List'}
-            </button>
+            <div className="space-y-2">
+              {missingFromInventory.length > 0 && hasSomeInStock ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleAddIngredientsToShopping('missing')}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    <ShoppingCart className="h-3.5 w-3.5" />
+                    Add {missingFromInventory.length} Missing to Shopping List
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleAddIngredientsToShopping('all')}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Add All {ingredientMatches.length} Ingredients
+                  </button>
+                </>
+              ) : missingFromInventory.length === 0 ? (
+                <>
+                  <p className="text-center text-xs font-medium text-emerald-700">
+                    All ingredients are currently in stock
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void handleAddIngredientsToShopping('all')}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <ShoppingCart className="h-3.5 w-3.5" />
+                    Add All to Shopping List Anyway
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleAddIngredientsToShopping('all')}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  <ShoppingCart className="h-3.5 w-3.5" />
+                  Add All to Shopping List
+                </button>
+              )}
+            </div>
           )}
         </section>
 

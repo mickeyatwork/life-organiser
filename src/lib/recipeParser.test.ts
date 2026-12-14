@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatIngredient,
+  getIngredientShopName,
   matchIngredientInInventory,
+  matchIngredientOnShoppingList,
   parseIngredientLine,
   parseRecipeText,
   scaleIngredientQuantity,
 } from './recipeParser';
-import type { InventoryItem } from '../types/database';
+import type { InventoryItem, ShoppingListItem } from '../types/database';
 
 describe('parseIngredientLine', () => {
   it('parses compact metric quantities and notes', () => {
@@ -111,5 +113,28 @@ describe('scaling and inventory matching', () => {
     ];
     expect(matchIngredientInInventory('milk', inv)?.id).toBe('inv-1');
     expect(matchIngredientInInventory('butter', inv)).toBeNull();
+  });
+
+  it('resolves shop_as ingredient overrides and matches shopping list items', () => {
+    expect(getIngredientShopName({ name: 'egg yolk', shop_as: 'Eggs' })).toBe('Eggs');
+    expect(getIngredientShopName({ name: 'egg yolk' })).toBe('egg yolk');
+
+    const shop: ShoppingListItem[] = [
+      {
+        id: 'shop-1',
+        household_id: 'hh-1',
+        inventory_item_id: null,
+        target_storage_area_id: null,
+        name: 'Free Range Eggs',
+        category: 'Dairy & Eggs',
+        quantity: 1,
+        unit: 'packs',
+        is_checked: false,
+        created_at: '',
+        updated_at: '',
+      },
+    ];
+    const shopName = getIngredientShopName({ name: 'egg yolk', shop_as: 'Eggs' });
+    expect(matchIngredientOnShoppingList(shopName, shop)?.id).toBe('shop-1');
   });
 });
