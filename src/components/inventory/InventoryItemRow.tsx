@@ -27,12 +27,18 @@ interface InventoryItemRowProps {
 export function InventoryItemRow({ item, areaName, onEdit }: InventoryItemRowProps) {
   const { canEdit } = useAuth();
   const canEditInventory = canEdit('inventory');
-  const { storageAreas, updateInventoryItem, deleteInventoryItem, addShoppingItem } = useData();
+  const {
+    storageAreas,
+    inventoryItems,
+    updateInventoryItem,
+    deleteInventoryItem,
+    addShoppingItem,
+  } = useData();
   const [menuOpen, setMenuOpen] = useState(false);
   const [moving, setMoving] = useState(false);
 
   const expiry = getExpiryInfo(item.expires_on);
-  const low = isLowStock(item);
+  const low = isLowStock(item, inventoryItems);
   const step = computeStepAmount(item.unit);
 
   const adjustQuantity = (delta: number) => {

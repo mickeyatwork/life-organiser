@@ -39,19 +39,19 @@ interface InventoryReportTableProps {
   onEdit: (item: InventoryItem) => void;
 }
 
-function getStatusSeverity(item: InventoryItem): number {
+function getStatusSeverity(item: InventoryItem, allItems: InventoryItem[]): number {
   const exp = getExpiryInfo(item.expires_on).status;
   if (exp === 'expired') return 0;
   if (exp === 'use_soon') return 1;
-  if (isLowStock(item)) return 2;
+  if (isLowStock(item, allItems)) return 2;
   return 3;
 }
 
-function getStatusLabel(item: InventoryItem): string {
+function getStatusLabel(item: InventoryItem, allItems: InventoryItem[]): string {
   const exp = getExpiryInfo(item.expires_on);
   if (exp.status === 'expired') return exp.label || 'Expired';
   if (exp.status === 'use_soon') return exp.label || 'Use soon';
-  if (isLowStock(item)) return 'Low stock';
+  if (isLowStock(item, allItems)) return 'Low stock';
   return 'OK';
 }
 
@@ -117,7 +117,7 @@ export function InventoryReportTable({ search, onEdit }: InventoryReportTablePro
 
       if (statusFilter !== 'all') {
         const exp = getExpiryInfo(item.expires_on).status;
-        const low = isLowStock(item);
+        const low = isLowStock(item, inventoryItems);
         const expiring = exp === 'expired' || exp === 'use_soon';
         if (statusFilter === 'low' && !low) return false;
         if (statusFilter === 'expiring' && !expiring) return false;
@@ -169,12 +169,14 @@ export function InventoryReportTable({ search, onEdit }: InventoryReportTablePro
           break;
         }
         case 'status':
-          cmp = getStatusSeverity(a) - getStatusSeverity(b) || a.name.localeCompare(b.name);
+          cmp =
+            getStatusSeverity(a, inventoryItems) - getStatusSeverity(b, inventoryItems) ||
+            a.name.localeCompare(b.name);
           break;
       }
       return cmp * dir;
     });
-  }, [filteredItems, sortField, sortDir, areaIndexMap]);
+  }, [filteredItems, sortField, sortDir, areaIndexMap, inventoryItems]);
 
   const groupedSections = useMemo(() => {
     if (!groupByArea) return null;
@@ -232,7 +234,7 @@ export function InventoryReportTable({ search, onEdit }: InventoryReportTablePro
           item.min_quantity,
           item.auto_restock === false ? 'Yes' : 'No',
           item.expires_on ?? '',
-          getStatusLabel(item),
+          getStatusLabel(item, inventoryItems),
           item.notes ?? '',
         ]
           .map(escapeCsvCell)
@@ -266,7 +268,7 @@ export function InventoryReportTable({ search, onEdit }: InventoryReportTablePro
 
   const renderRow = (item: InventoryItem, showAreaColumn: boolean) => {
     const expiry = getExpiryInfo(item.expires_on);
-    const low = isLowStock(item);
+    const low = isLowStock(item, inventoryItems);
     const step = computeStepAmount(item.unit);
     const area = areaMap.get(item.storage_area_id);
 

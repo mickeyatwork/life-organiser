@@ -123,9 +123,61 @@ describe('low stock and shopping list helpers', () => {
     ];
     expect(isAlreadyOnShoppingList({ id: 'item-1', name: 'Whole Milk' }, shop)).toBe(true);
     expect(isAlreadyOnShoppingList({ id: 'item-99', name: '  milk ' }, shop)).toBe(true);
-    // Checked items do not count as still needing to be bought
-    expect(isAlreadyOnShoppingList({ id: 'item-2', name: 'Eggs' }, shop)).toBe(false);
+    // Checked items still count as on the shopping list until deleted or restocked
+    expect(isAlreadyOnShoppingList({ id: 'item-2', name: 'Eggs' }, shop)).toBe(true);
     expect(isAlreadyOnShoppingList({ id: 'item-3', name: 'Butter' }, shop)).toBe(false);
+  });
+
+  it('does not flag low stock when combined stock across storage areas exceeds min_quantity', () => {
+    const kitchenPeas: InventoryItem = {
+      ...baseItem,
+      id: 'peas-kitchen',
+      storage_area_id: 'kitchen-freezer',
+      name: 'Frozen Peas',
+      quantity: 1,
+      min_quantity: 1,
+    };
+    const garagePeas: InventoryItem = {
+      ...baseItem,
+      id: 'peas-garage',
+      storage_area_id: 'garage-freezer',
+      name: 'Frozen Peas',
+      quantity: 5,
+      min_quantity: 1,
+    };
+    const allItems = [kitchenPeas, garagePeas];
+    expect(isLowStock(kitchenPeas, allItems)).toBe(false);
+    expect(findMissingLowStockItems(allItems, [])).toHaveLength(0);
+
+    // When combined total across both areas drops to <= min_quantity, flag once
+    const lowTotalItems = [
+      { ...kitchenPeas, quantity: 1, min_quantity: 2 },
+      { ...garagePeas, quantity: 1, min_quantity: 2 },
+    ];
+    expect(isLowStock(lowTotalItems[0], lowTotalItems)).toBe(true);
+    expect(findMissingLowStockItems(lowTotalItems, [])).toHaveLength(1);
+  });
+
+  it('does not show a low-stock alert for items that are checked off on the shopping list', () => {
+    const inv: InventoryItem[] = [baseItem];
+    const checkedShop: ShoppingListItem[] = [
+      {
+        id: 'shop-checked',
+        household_id: 'hh-1',
+        inventory_item_id: 'item-1',
+        target_storage_area_id: 'area-1',
+        name: 'Milk',
+        category: 'Dairy & Eggs',
+        quantity: 1,
+        unit: 'L',
+        is_checked: true,
+        created_at: '2026-11-20T10:00:00Z',
+        updated_at: '2026-11-20T10:00:00Z',
+      },
+    ];
+    expect(findMissingLowStockItems(inv, checkedShop)).toHaveLength(0);
+    // Once deleted from the shopping list, it appears as missing low stock again
+    expect(findMissingLowStockItems(inv, [])).toHaveLength(1);
   });
 
   it('finds duplicate unchecked shopping items and sorts shopping items by item type', () => {
