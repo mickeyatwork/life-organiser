@@ -4,6 +4,7 @@ export const ITEM_CATEGORIES = [
   'Produce',
   'Dairy & Eggs',
   'Meat & Fish',
+  'Chilled',
   'Frozen',
   'Dry Goods',
   'Condiments & Sauces',
@@ -119,6 +120,117 @@ export function isAlreadyOnShoppingList(
       !s.is_checked &&
       (s.inventory_item_id === item.id || s.name.trim().toLowerCase() === normalizedName),
   );
+}
+
+/**
+ * Finds an existing unchecked shopping list item matching by inventory link or normalized name.
+ */
+export function findDuplicateShoppingItem(
+  input: { name: string; inventory_item_id?: string | null },
+  shoppingItems: ShoppingListItem[],
+): ShoppingListItem | null {
+  const normalizedName = input.name.trim().toLowerCase();
+  if (!normalizedName && !input.inventory_item_id) return null;
+  return (
+    shoppingItems.find(
+      (s) =>
+        !s.is_checked &&
+        ((input.inventory_item_id && s.inventory_item_id === input.inventory_item_id) ||
+          s.name.trim().toLowerCase() === normalizedName),
+    ) ?? null
+  );
+}
+
+const BUILT_IN_CATEGORY_SET = new Set<string>(ITEM_CATEGORIES.map((c) => c.toLowerCase()));
+
+export function isBuiltInCategory(category: string): boolean {
+  return BUILT_IN_CATEGORY_SET.has(category.trim().toLowerCase());
+}
+
+/**
+ * Returns a complete, deduplicated list of item categories (built-in + custom)
+ * respecting a user's custom aisle order and dropping removed custom categories.
+ */
+export function normalizeCategoryOrder(
+  customOrder?: string[] | null,
+  customCategories?: string[] | null,
+): string[] {
+  const validCustoms: string[] = [];
+  const validKeys = new Set<string>(BUILT_IN_CATEGORY_SET);
+
+  for (const cat of customCategories ?? []) {
+    const trimmed = cat.trim();
+    const key = trimmed.toLowerCase();
+    if (!trimmed || validKeys.has(key)) continue;
+    validKeys.add(key);
+    validCustoms.push(trimmed);
+  }
+
+  const allDefaults = [...ITEM_CATEGORIES, ...validCustoms];
+  if (!customOrder || customOrder.length === 0) {
+    return allDefaults;
+  }
+
+  // Map lowercase key -> canonical display name (built-in or custom)
+  const canonicalMap = new Map<string, string>(
+    allDefaults.map((c) => [c.toLowerCase(), c]),
+  );
+
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const cat of customOrder) {
+    const key = cat.trim().toLowerCase();
+    const canonical = canonicalMap.get(key);
+    if (!canonical || seen.has(key)) continue;
+    seen.add(key);
+    result.push(canonical);
+  }
+  for (const cat of allDefaults) {
+    const key = cat.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(cat);
+    }
+  }
+  return result;
+}
+
+export function getAllCategories(
+  customCategories?: string[] | null,
+  customOrder?: string[] | null,
+): string[] {
+  return normalizeCategoryOrder(customOrder, customCategories);
+}
+
+export function getCategoryOrderIndex(
+  category: string,
+  customOrder?: string[] | null,
+  customCategories?: string[] | null,
+): number {
+  const key = category.trim().toLowerCase();
+  const normalized = normalizeCategoryOrder(customOrder, customCategories);
+  const idx = normalized.findIndex((c) => c.toLowerCase() === key);
+  return idx >= 0 ? idx : normalized.length;
+}
+
+/**
+ * Sorts shopping list items by item type/category (respecting an optional custom aisle order)
+ * and alphabetically by name within each category.
+ */
+export function sortShoppingItemsByCategory(
+  items: ShoppingListItem[],
+  customOrder?: string[] | null,
+  customCategories?: string[] | null,
+): ShoppingListItem[] {
+  const orderList = normalizeCategoryOrder(customOrder, customCategories);
+  const orderMap = new Map(orderList.map((c, idx) => [c.toLowerCase(), idx]));
+  const fallback = orderList.length;
+  return [...items].sort((a, b) => {
+    const rankA = orderMap.get(a.category.trim().toLowerCase()) ?? fallback;
+    const rankB = orderMap.get(b.category.trim().toLowerCase()) ?? fallback;
+    if (rankA !== rankB) return rankA - rankB;
+    return a.name.localeCompare(b.name);
+  });
 }
 
 /**

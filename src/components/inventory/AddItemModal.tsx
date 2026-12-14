@@ -2,13 +2,15 @@ import { useState, type FormEvent } from 'react';
 import { Camera, Sparkles, X } from 'lucide-react';
 import {
   DEFAULT_ITEM_UNIT,
-  ITEM_CATEGORIES,
   ITEM_UNITS,
+  getAllCategories,
   type BarcodeProductInfo,
 } from '../../lib/inventoryUtils';
+import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
 import type { InventoryItem } from '../../types/database';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
+import { ManagePresetsModal } from './ManagePresetsModal';
 
 interface AddItemModalProps {
   defaultStorageAreaId: string;
@@ -21,8 +23,13 @@ export function AddItemModal({
   initialItem,
   onClose,
 }: AddItemModalProps) {
+  const { preferences } = useAuth();
   const { storageAreas, itemPresets, addInventoryItem, updateInventoryItem, savePreset } =
     useData();
+  const allCategories = getAllCategories(
+    preferences.customCategories,
+    preferences.shoppingCategoryOrder,
+  );
 
   const [storageAreaId, setStorageAreaId] = useState(
     initialItem?.storage_area_id ?? defaultStorageAreaId,
@@ -40,6 +47,7 @@ export function AddItemModal({
   const [notes, setNotes] = useState(initialItem?.notes ?? '');
   const [saveAsPreset, setSaveAsPreset] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [managePresetsOpen, setManagePresetsOpen] = useState(false);
   const [scanNotice, setScanNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -147,10 +155,19 @@ export function AddItemModal({
 
           {!initialItem && itemPresets.length > 0 && (
             <div className="mb-4">
-              <p className="mb-1.5 flex items-center gap-1 text-xs font-medium text-slate-500">
-                <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-                Quick-Add Presets
-              </p>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <p className="flex items-center gap-1 text-xs font-medium text-slate-500">
+                  <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+                  Quick-Add Presets
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setManagePresetsOpen(true)}
+                  className="text-xs font-semibold text-sky-700 hover:underline"
+                >
+                  Manage
+                </button>
+              </div>
               <div className="flex flex-wrap gap-1.5">
                 {itemPresets.map((p) => (
                   <button
@@ -208,7 +225,10 @@ export function AddItemModal({
                   onChange={(e) => setCategory(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
                 >
-                  {ITEM_CATEGORIES.map((c) => (
+                  {!allCategories.includes(category) && (
+                    <option value={category}>{category}</option>
+                  )}
+                  {allCategories.map((c) => (
                     <option key={c} value={c}>
                       {c}
                     </option>
@@ -335,6 +355,8 @@ export function AddItemModal({
           onDetected={handleBarcodeDetected}
         />
       )}
+
+      {managePresetsOpen && <ManagePresetsModal onClose={() => setManagePresetsOpen(false)} />}
     </>
   );
 }

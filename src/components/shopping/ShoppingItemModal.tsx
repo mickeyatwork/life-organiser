@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { Sparkles, X } from 'lucide-react';
-import { DEFAULT_ITEM_UNIT, ITEM_CATEGORIES, ITEM_UNITS } from '../../lib/inventoryUtils';
+import { DEFAULT_ITEM_UNIT, ITEM_UNITS, getAllCategories } from '../../lib/inventoryUtils';
+import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
+import { ManagePresetsModal } from '../inventory/ManagePresetsModal';
 import type { ShoppingListItem } from '../../types/database';
 
 interface ShoppingItemModalProps {
@@ -10,13 +12,19 @@ interface ShoppingItemModalProps {
 }
 
 export function ShoppingItemModal({ initial, onClose }: ShoppingItemModalProps) {
+  const { preferences } = useAuth();
   const { storageAreas, itemPresets, addShoppingItem, updateShoppingItem } = useData();
+  const allCategories = getAllCategories(
+    preferences.customCategories,
+    preferences.shoppingCategoryOrder,
+  );
 
   const [name, setName] = useState(initial?.name ?? '');
   const [category, setCategory] = useState(initial?.category ?? 'Other');
   const [quantity, setQuantity] = useState(initial ? String(initial.quantity) : '1');
   const [unit, setUnit] = useState(initial?.unit ?? DEFAULT_ITEM_UNIT);
   const [targetAreaId, setTargetAreaId] = useState(initial?.target_storage_area_id ?? '');
+  const [managePresetsOpen, setManagePresetsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const handleApplyPreset = (presetId: string) => {
@@ -74,10 +82,19 @@ export function ShoppingItemModal({ initial, onClose }: ShoppingItemModalProps) 
 
         {!initial && itemPresets.length > 0 && (
           <div className="mb-4">
-            <p className="mb-1.5 flex items-center gap-1 text-xs font-medium text-slate-500">
-              <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-              Saved Presets
-            </p>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <p className="flex items-center gap-1 text-xs font-medium text-slate-500">
+                <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+                Saved Presets
+              </p>
+              <button
+                type="button"
+                onClick={() => setManagePresetsOpen(true)}
+                className="text-xs font-semibold text-sky-700 hover:underline"
+              >
+                Manage
+              </button>
+            </div>
             <div className="flex flex-wrap gap-1.5">
               {itemPresets.map((p) => (
                 <button
@@ -147,7 +164,10 @@ export function ShoppingItemModal({ initial, onClose }: ShoppingItemModalProps) 
                 onChange={(e) => setCategory(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"
               >
-                {ITEM_CATEGORIES.map((c) => (
+                {!allCategories.includes(category) && (
+                  <option value={category}>{category}</option>
+                )}
+                {allCategories.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>
@@ -191,6 +211,7 @@ export function ShoppingItemModal({ initial, onClose }: ShoppingItemModalProps) 
           </div>
         </form>
       </div>
+      {managePresetsOpen && <ManagePresetsModal onClose={() => setManagePresetsOpen(false)} />}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Plus, Search, Table2 } from 'lucide-react';
+import { Plus, Search, Sparkles, Table2 } from 'lucide-react';
 import { getExpiryInfo, isLowStock } from '../../lib/inventoryUtils';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
@@ -9,6 +9,7 @@ import { StorageAreaModal } from '../../components/inventory/StorageAreaModal';
 import { InventoryItemRow } from '../../components/inventory/InventoryItemRow';
 import { InventoryReportTable } from '../../components/inventory/InventoryReportTable';
 import { AddItemModal } from '../../components/inventory/AddItemModal';
+import { ManagePresetsModal } from '../../components/inventory/ManagePresetsModal';
 import type { InventoryItem } from '../../types/database';
 
 type FilterMode = 'areas' | 'report' | 'all' | 'expiring' | 'low';
@@ -23,6 +24,7 @@ export function InventoryPage() {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterMode>(initialFilter);
   const [showAreaModal, setShowAreaModal] = useState(false);
+  const [showPresetsModal, setShowPresetsModal] = useState(false);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
 
   const areaNameMap = useMemo(
@@ -74,14 +76,24 @@ export function InventoryPage() {
           <p className="text-sm text-slate-500">Manage your fridges, freezers, cupboards & pantries</p>
         </div>
         {canEditInventory && (
-          <button
-            type="button"
-            onClick={() => setShowAreaModal(true)}
-            className="flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
-          >
-            <Plus className="h-4 w-4" />
-            Add Area
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowPresetsModal(true)}
+              className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+            >
+              <Sparkles className="h-4 w-4 text-amber-500" />
+              Presets
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAreaModal(true)}
+              className="flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
+            >
+              <Plus className="h-4 w-4" />
+              Add Area
+            </button>
+          </div>
         )}
       </div>
 
@@ -214,6 +226,8 @@ export function InventoryPage() {
           }}
         />
       )}
+
+      {showPresetsModal && <ManagePresetsModal onClose={() => setShowPresetsModal(false)} />}
 
       {editingItem && (
         <AddItemModal

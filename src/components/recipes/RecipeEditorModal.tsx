@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { ArrowDown, ArrowUp, CornerLeftUp, Plus, Redo2, Trash2, Undo2, X } from 'lucide-react';
 import { RECIPE_CATEGORIES, type ParsedRecipeDraft } from '../../lib/recipeParser';
 import { useData } from '../../contexts/DataContext';
@@ -17,7 +17,14 @@ export function RecipeEditorModal({
   onClose,
   onSaved,
 }: RecipeEditorModalProps) {
-  const { addRecipe, updateRecipe } = useData();
+  const { inventoryItems, itemPresets, addRecipe, updateRecipe } = useData();
+
+  const knownShopItems = useMemo(() => {
+    const names = new Set<string>();
+    for (const p of itemPresets) names.add(p.name);
+    for (const i of inventoryItems) names.add(i.name);
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [itemPresets, inventoryItems]);
 
   const [title, setTitle] = useState(initialRecipe?.title ?? initialDraft?.title ?? '');
   const [description, setDescription] = useState(
@@ -198,6 +205,7 @@ export function RecipeEditorModal({
         name: ing.name.trim(),
         unit: ing.unit.trim(),
         notes: ing.notes?.trim() || undefined,
+        shop_as: ing.shop_as?.trim() || undefined,
       }))
       .filter((ing) => ing.name.length > 0);
 
@@ -400,44 +408,67 @@ export function RecipeEditorModal({
                   Add Ingredient
                 </button>
               </div>
-              <div className="space-y-2">
+              <datalist id="recipe-shop-as-suggestions">
+                {knownShopItems.map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
+              <div className="space-y-2.5">
                 {ingredients.map((ing, idx) => (
-                  <div key={ing.id} className="flex items-center gap-2">
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      value={ing.quantity ?? ''}
-                      onChange={(e) =>
-                        updateIngredient(idx, {
-                          quantity: e.target.value === '' ? null : Number(e.target.value),
-                        })
-                      }
-                      placeholder="Qty"
-                      className="w-18 rounded-xl border border-slate-300 px-2.5 py-2 text-xs"
-                    />
-                    <input
-                      type="text"
-                      value={ing.unit}
-                      onChange={(e) => updateIngredient(idx, { unit: e.target.value })}
-                      placeholder="Unit"
-                      className="w-20 rounded-xl border border-slate-300 px-2.5 py-2 text-xs"
-                    />
-                    <input
-                      type="text"
-                      value={ing.name}
-                      onChange={(e) => updateIngredient(idx, { name: e.target.value })}
-                      placeholder="Ingredient name"
-                      className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => removeIngredientRow(idx)}
-                      aria-label="Remove ingredient"
-                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                  <div
+                    key={ing.id}
+                    className="space-y-1.5 rounded-xl border border-slate-100 bg-slate-50/70 p-2"
+                  >
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        value={ing.quantity ?? ''}
+                        onChange={(e) =>
+                          updateIngredient(idx, {
+                            quantity: e.target.value === '' ? null : Number(e.target.value),
+                          })
+                        }
+                        placeholder="Qty"
+                        className="w-18 rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={ing.unit}
+                        onChange={(e) => updateIngredient(idx, { unit: e.target.value })}
+                        placeholder="Unit"
+                        className="w-20 rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={ing.name}
+                        onChange={(e) => updateIngredient(idx, { name: e.target.value })}
+                        placeholder="Ingredient name (e.g. egg yolk)"
+                        className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => removeIngredientRow(idx)}
+                        aria-label="Remove ingredient"
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2 pl-1">
+                      <span className="shrink-0 text-[11px] font-medium text-slate-400">
+                        Shop as:
+                      </span>
+                      <input
+                        type="text"
+                        list="recipe-shop-as-suggestions"
+                        value={ing.shop_as ?? ''}
+                        onChange={(e) => updateIngredient(idx, { shop_as: e.target.value })}
+                        placeholder="Optional — e.g. Eggs (checks inventory & shopping list as this item)"
+                        className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] text-slate-700 outline-none focus:border-slate-900"
+                      />
+                    </div>
                   </div>
                 ))}
               </div>

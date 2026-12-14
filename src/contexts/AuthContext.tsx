@@ -64,6 +64,8 @@ function normalizePreferences(raw?: Partial<UserPreferences> | null): UserPrefer
       reminders: raw?.visibleTabs?.reminders ?? DEFAULT_USER_PREFERENCES.visibleTabs.reminders,
     },
     notificationsEnabled: raw?.notificationsEnabled ?? DEFAULT_USER_PREFERENCES.notificationsEnabled,
+    ...(raw?.shoppingCategoryOrder ? { shoppingCategoryOrder: raw.shoppingCategoryOrder } : {}),
+    ...(raw?.customCategories ? { customCategories: raw.customCategories } : {}),
   };
 }
 

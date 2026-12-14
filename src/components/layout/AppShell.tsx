@@ -27,8 +27,8 @@ const FEATURE_TABS: {
 }[] = [
   { key: 'inventory', to: '/inventory', label: 'Inventory', icon: Package },
   { key: 'shopping', to: '/shopping', label: 'Shopping', icon: ShoppingCart },
-  { key: 'todos', to: '/todos', label: 'To-Do', icon: CheckSquare },
   { key: 'recipes', to: '/recipes', label: 'Recipes', icon: BookOpen },
+  { key: 'todos', to: '/todos', label: 'To-Do', icon: CheckSquare },
   { key: 'reminders', to: '/reminders', label: 'Reminders', icon: CalendarClock },
 ];
 

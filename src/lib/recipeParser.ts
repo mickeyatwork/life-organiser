@@ -1,4 +1,9 @@
-import type { InventoryItem, RecipeIngredient, RecipeStep } from '../types/database';
+import type {
+  InventoryItem,
+  RecipeIngredient,
+  RecipeStep,
+  ShoppingListItem,
+} from '../types/database';
 
 export const RECIPE_CATEGORIES = [
   'Breakfast',
@@ -390,6 +395,14 @@ export function formatIngredient(
 }
 
 /**
+ * Returns the item name used when checking inventory or adding to the shopping list
+ * (prefers `shop_as` override, e.g. "Eggs" for "egg yolk").
+ */
+export function getIngredientShopName(ing: Pick<RecipeIngredient, 'name' | 'shop_as'>): string {
+  return ing.shop_as?.trim() || ing.name.trim();
+}
+
+/**
  * Checks if a recipe ingredient appears to be in stock in the user's Inventory.
  */
 export function matchIngredientInInventory(
@@ -403,6 +416,24 @@ export function matchIngredientInInventory(
       if (item.quantity <= 0) return false;
       const invName = item.name.trim().toLowerCase();
       return invName === target || invName.includes(target) || target.includes(invName);
+    }) ?? null
+  );
+}
+
+/**
+ * Checks if a recipe ingredient is already on the unchecked Shopping List.
+ */
+export function matchIngredientOnShoppingList(
+  ingredientName: string,
+  shoppingItems: ShoppingListItem[],
+): ShoppingListItem | null {
+  const target = ingredientName.trim().toLowerCase();
+  if (!target) return null;
+  return (
+    shoppingItems.find((item) => {
+      if (item.is_checked) return false;
+      const shopName = item.name.trim().toLowerCase();
+      return shopName === target || shopName.includes(target) || target.includes(shopName);
     }) ?? null
   );
 }
