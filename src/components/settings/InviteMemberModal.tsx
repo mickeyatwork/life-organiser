@@ -21,6 +21,11 @@ const FEATURES: { key: FeatureKey; label: string; description: string }[] = [
   { key: 'shopping', label: 'Shopping List', description: 'Shared shopping & restocking' },
   { key: 'todos', label: 'Shared To-Dos', description: 'Tasks explicitly marked as shared' },
   { key: 'recipes', label: 'Recipes', description: 'Shared recipes, ingredients & methods' },
+  {
+    key: 'reminders',
+    label: 'Shared Reminders',
+    description: 'Important renewals & dates marked as shared',
+  },
 ];
 
 const LEVELS: { value: FeatureAccessLevel; label: string }[] = [

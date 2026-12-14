@@ -1,8 +1,8 @@
 export type StorageAreaType = 'fridge' | 'freezer' | 'cupboard' | 'pantry' | 'other';
 export type TodoHorizon = 'immediate' | 'long_term';
 export type TodoPriority = 'low' | 'medium' | 'high';
-export type NavTabKey = 'overview' | 'inventory' | 'shopping' | 'todos' | 'recipes';
-export type FeatureKey = 'inventory' | 'shopping' | 'todos' | 'recipes';
+export type NavTabKey = 'overview' | 'inventory' | 'shopping' | 'todos' | 'recipes' | 'reminders';
+export type FeatureKey = 'inventory' | 'shopping' | 'todos' | 'recipes' | 'reminders';
 export type FeatureAccessLevel = 'none' | 'view' | 'edit';
 
 export interface FeaturePermissions {
@@ -10,6 +10,7 @@ export interface FeaturePermissions {
   shopping: FeatureAccessLevel;
   todos: FeatureAccessLevel;
   recipes: FeatureAccessLevel;
+  reminders: FeatureAccessLevel;
 }
 
 export const EMPTY_FEATURE_PERMISSIONS: FeaturePermissions = {
@@ -17,6 +18,7 @@ export const EMPTY_FEATURE_PERMISSIONS: FeaturePermissions = {
   shopping: 'none',
   todos: 'none',
   recipes: 'none',
+  reminders: 'none',
 };
 
 export const FULL_FEATURE_PERMISSIONS: FeaturePermissions = {
@@ -24,6 +26,7 @@ export const FULL_FEATURE_PERMISSIONS: FeaturePermissions = {
   shopping: 'edit',
   todos: 'edit',
   recipes: 'edit',
+  reminders: 'edit',
 };
 
 export interface VisibleTabsPreferences {
@@ -32,6 +35,7 @@ export interface VisibleTabsPreferences {
   shopping: boolean;
   todos: boolean;
   recipes: boolean;
+  reminders: boolean;
 }
 
 export interface UserPreferences {
@@ -46,6 +50,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
     shopping: true,
     todos: true,
     recipes: true,
+    reminders: true,
   },
   notificationsEnabled: false,
 };
@@ -180,6 +185,41 @@ export interface Recipe {
   source: string | null;
   ingredients: RecipeIngredient[];
   steps: RecipeStep[];
+  created_at: string;
+  updated_at: string;
+}
+
+export type ReminderRecurrence = 'none' | 'monthly' | 'yearly' | 'custom_months';
+
+export const REMINDER_CATEGORIES = [
+  'Subscriptions',
+  'Utilities & Bills',
+  'Insurance',
+  'Car & Travel',
+  'Home & Property',
+  'Documents & IDs',
+  'Finance',
+  'Other',
+] as const;
+
+export interface ImportantReminder {
+  id: string;
+  household_id: string;
+  created_by: string;
+  title: string;
+  category: string;
+  due_date: string;
+  remind_on: string | null;
+  recurrence: ReminderRecurrence;
+  recurrence_months: number | null;
+  provider: string | null;
+  reference_number: string | null;
+  cost: string | null;
+  url: string | null;
+  notes: string | null;
+  is_personal: boolean;
+  is_archived: boolean;
+  snoozed_until: string | null;
   created_at: string;
   updated_at: string;
 }

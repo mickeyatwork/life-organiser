@@ -2,6 +2,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import {
   ArrowLeft,
   BookOpen,
+  CalendarClock,
   CheckSquare,
   Cloud,
   CloudOff,
@@ -14,6 +15,7 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
 import { useTodoNotifications } from '../../hooks/useTodoNotifications';
+import { getReminderStatus } from '../../lib/reminderUtils';
 import { InstallPromptBanner } from '../pwa/InstallPromptBanner';
 import type { FeatureKey } from '../../types/database';
 
@@ -27,6 +29,7 @@ const FEATURE_TABS: {
   { key: 'shopping', to: '/shopping', label: 'Shopping', icon: ShoppingCart },
   { key: 'todos', to: '/todos', label: 'To-Do', icon: CheckSquare },
   { key: 'recipes', to: '/recipes', label: 'Recipes', icon: BookOpen },
+  { key: 'reminders', to: '/reminders', label: 'Reminders', icon: CalendarClock },
 ];
 
 export function AppShell() {
@@ -38,7 +41,8 @@ export function AppShell() {
     preferences,
     canView,
   } = useAuth();
-  const { syncStatus, pendingCount, lastSyncError, syncNow, shoppingListItems, todoItems } = useData();
+  const { syncStatus, pendingCount, lastSyncError, syncNow, shoppingListItems, todoItems, importantReminders } =
+    useData();
   const location = useLocation();
   const navigate = useNavigate();
   useTodoNotifications();
@@ -48,6 +52,9 @@ export function AppShell() {
   );
   const uncheckedCount = shoppingListItems.filter((s) => !s.is_checked).length;
   const openTodosCount = todoItems.filter((t) => !t.is_completed).length;
+  const activeRemindersCount = importantReminders.filter(
+    (r) => getReminderStatus(r).isPromptActive,
+  ).length;
   const onSettingsPage = location.pathname.startsWith('/settings');
   const returnTo = (location.state as { from?: string } | null)?.from || '/';
 
@@ -62,6 +69,7 @@ export function AppShell() {
   const getBadgeCount = (key: FeatureKey) => {
     if (key === 'shopping') return uncheckedCount;
     if (key === 'todos') return openTodosCount;
+    if (key === 'reminders') return activeRemindersCount;
     return 0;
   };
 

@@ -5,6 +5,7 @@ import {
   ArrowRight,
   BookOpen,
   Calendar,
+  CalendarClock,
   Check,
   CheckSquare,
   Clock,
@@ -14,10 +15,16 @@ import {
 } from 'lucide-react';
 import { formatQuantity, getExpiryInfo, isLowStock } from '../lib/inventoryUtils';
 import { getDueDateInfo, sortTodos } from '../lib/todoUtils';
+import {
+  formatDisplayDate,
+  getReminderStatus,
+  sortReminders,
+} from '../lib/reminderUtils';
 import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
 import { InventoryItemRow } from '../components/inventory/InventoryItemRow';
 import { AddItemModal } from '../components/inventory/AddItemModal';
+import { ReminderAlertBanner } from '../components/reminders/ReminderAlertBanner';
 import type { InventoryItem } from '../types/database';
 
 export function DashboardPage() {
@@ -29,6 +36,7 @@ export function DashboardPage() {
     todoItems,
     recipes,
     toggleShoppingItem,
+    importantReminders,
     toggleTodoItem,
     loading,
   } = useData();
@@ -39,6 +47,7 @@ export function DashboardPage() {
   const showShopping = preferences.visibleTabs.shopping && canView('shopping');
   const showTodos = preferences.visibleTabs.todos && canView('todos');
   const showRecipes = preferences.visibleTabs.recipes && canView('recipes');
+  const showReminders = preferences.visibleTabs.reminders && canView('reminders');
 
   const areaNameMap = useMemo(
     () => new Map(storageAreas.map((a) => [a.id, a.name])),
@@ -98,6 +107,16 @@ export function DashboardPage() {
     );
   }, [storageAreas, search, showInventory]);
 
+  const activeReminders = useMemo(
+    () => sortReminders(importantReminders.filter((r) => !r.is_archived)),
+    [importantReminders],
+  );
+  const promptedReminders = useMemo(
+    () => activeReminders.filter((r) => getReminderStatus(r).isPromptActive),
+    [activeReminders],
+  );
+  const upcomingRemindersCount = activeReminders.length - promptedReminders.length;
+
   const searchInventoryResults = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q || !showInventory) return [];
@@ -153,12 +172,25 @@ export function DashboardPage() {
     );
   }, [recipes, search, showRecipes]);
 
+  const searchReminderResults = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q || !showReminders) return [];
+    return importantReminders.filter((r) => {
+      const hay = [r.title, r.category, r.provider, r.reference_number, r.notes]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [importantReminders, search, showReminders]);
+
   const totalSearchResults =
     searchAreaResults.length +
     searchInventoryResults.length +
     searchShoppingResults.length +
     searchTodoResults.length +
-    searchRecipeResults.length;
+    searchRecipeResults.length +
+    searchReminderResults.length;
 
   if (loading) {
     return <p className="py-10 text-center text-sm text-slate-500">Loading your home…</p>;
@@ -195,10 +227,14 @@ export function DashboardPage() {
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search inventory, shopping list, tasks, and recipes…"
+          placeholder="Search inventory, shopping list, tasks, recipes, and reminders…"
           className="w-full rounded-2xl border border-slate-200 bg-white py-2.5 pr-4 pl-10 text-sm shadow-2xs outline-none focus:border-slate-900"
         />
       </div>
+
+      {!search.trim() && showReminders && promptedReminders.length > 0 && (
+        <ReminderAlertBanner reminders={promptedReminders} />
+      )}
 
       {search.trim() ? (
         totalSearchResults === 0 ? (
@@ -297,6 +333,42 @@ export function DashboardPage() {
                       </Link>
                     </div>
                   ))}
+                </div>
+              </section>
+            )}
+
+            {searchReminderResults.length > 0 && (
+              <section className="space-y-2">
+                <h2 className="text-sm font-semibold text-slate-700">
+                  Important Reminders ({searchReminderResults.length})
+                </h2>
+                <div className="space-y-2">
+                  {searchReminderResults.map((rem) => {
+                    const info = getReminderStatus(rem);
+                    return (
+                      <div
+                        key={rem.id}
+                        className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-slate-900">
+                            {rem.title}
+                          </p>
+                          <p className="truncate text-xs text-slate-500">
+                            Due {formatDisplayDate(rem.due_date)} ({info.label})
+                            {rem.provider ? ` • ${rem.provider}` : ''}
+                            {rem.cost ? ` • ${rem.cost}` : ''}
+                          </p>
+                        </div>
+                        <Link
+                          to="/reminders"
+                          className="shrink-0 text-xs font-semibold text-sky-700 hover:underline"
+                        >
+                          Open
+                        </Link>
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
             )}
@@ -638,6 +710,82 @@ export function DashboardPage() {
                 className="mt-5 flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
               >
                 Open Recipes
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </section>
+          )}
+
+          {/* Important Reminders Feature Summary Card */}
+          {showReminders && (
+            <section className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-100 text-rose-700">
+                      <CalendarClock className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-base font-bold text-slate-900">Important Reminders</h2>
+                      <p className="text-xs text-slate-500">
+                        {activeReminders.length} active date{activeReminders.length === 1 ? '' : 's'}
+                      </p>
+                    </div>
+                  </div>
+                  {!canEdit('reminders') && (
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                      View only
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 text-center">
+                  <div
+                    className={`rounded-xl p-2.5 ${
+                      promptedReminders.length > 0
+                        ? 'bg-amber-50 text-amber-900'
+                        : 'bg-slate-50 text-slate-900'
+                    }`}
+                  >
+                    <p className="text-lg font-bold">{promptedReminders.length}</p>
+                    <p className="text-[11px] opacity-75">Action Needed</p>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 p-2.5">
+                    <p className="text-lg font-bold text-slate-900">{upcomingRemindersCount}</p>
+                    <p className="text-[11px] text-slate-500">Upcoming</p>
+                  </div>
+                </div>
+
+                {activeReminders.length > 0 && (
+                  <ul className="space-y-1.5 text-xs">
+                    {activeReminders.slice(0, 3).map((rem) => {
+                      const info = getReminderStatus(rem);
+                      return (
+                        <li
+                          key={rem.id}
+                          className="flex items-center justify-between gap-2 text-slate-700"
+                        >
+                          <span className="truncate font-medium">• {rem.title}</span>
+                          <span
+                            className={`shrink-0 text-[11px] ${
+                              info.isPromptActive
+                                ? 'font-semibold text-amber-800'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {info.label}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+
+              <Link
+                to="/reminders"
+                className="mt-5 flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                Open Reminders
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </section>

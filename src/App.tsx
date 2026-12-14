@@ -12,6 +12,7 @@ import { ShoppingListPage } from './pages/shopping/ShoppingListPage';
 import { TodosPage } from './pages/todos/TodosPage';
 import { RecipesPage } from './pages/recipes/RecipesPage';
 import { RecipeDetailPage } from './pages/recipes/RecipeDetailPage';
+import { RemindersPage } from './pages/reminders/RemindersPage';
 import { SettingsPage } from './pages/settings/SettingsPage';
 import type { ReactNode } from 'react';
 
@@ -56,6 +57,7 @@ export function App() {
               <Route path="/todos" element={<TodosPage />} />
               <Route path="/recipes" element={<RecipesPage />} />
               <Route path="/recipes/:recipeId" element={<RecipeDetailPage />} />
+              <Route path="/reminders" element={<RemindersPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/invite/:code" element={<InvitePage />} />
             </Route>

@@ -96,10 +96,11 @@ const TAB_ROUTES: Record<NavTabKey, string> = {
   shopping: '/shopping',
   todos: '/todos',
   recipes: '/recipes',
+  reminders: '/reminders',
 };
 
 export function getFirstVisibleRoute(visibleTabs: VisibleTabsPreferences): string {
-  const order: NavTabKey[] = ['overview', 'inventory', 'shopping', 'todos', 'recipes'];
+  const order: NavTabKey[] = ['overview', 'inventory', 'shopping', 'todos', 'recipes', 'reminders'];
   for (const key of order) {
     if (visibleTabs[key]) return TAB_ROUTES[key];
   }

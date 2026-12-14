@@ -15,6 +15,7 @@ const emptyData: HouseholdDataSet = {
   shoppingListItems: [],
   todoItems: [],
   recipes: [],
+  importantReminders: [],
 };
 
 const sampleArea: StorageArea = {

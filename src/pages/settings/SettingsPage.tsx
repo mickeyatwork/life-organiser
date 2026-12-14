@@ -31,6 +31,11 @@ const TAB_OPTIONS: { key: Exclude<NavTabKey, 'overview'>; label: string; descrip
   { key: 'shopping', label: 'Shopping List', description: 'Groceries linked to low-stock items' },
   { key: 'todos', label: 'To-Do List', description: 'Immediate and long-term tasks' },
   { key: 'recipes', label: 'Recipes', description: 'Saved meals, ingredients & cooking methods' },
+  {
+    key: 'reminders',
+    label: 'Important Reminders',
+    description: 'Renewals, contracts, and key check-by dates',
+  },
 ];
 
 const FEATURE_LABELS: { key: FeatureKey; label: string }[] = [
@@ -38,6 +43,7 @@ const FEATURE_LABELS: { key: FeatureKey; label: string }[] = [
   { key: 'shopping', label: 'Shopping' },
   { key: 'todos', label: 'Shared To-Dos' },
   { key: 'recipes', label: 'Recipes' },
+  { key: 'reminders', label: 'Shared Reminders' },
 ];
 
 export function SettingsPage() {
@@ -349,9 +355,9 @@ export function SettingsPage() {
           <div className="flex items-start gap-2.5">
             <Bell className="mt-0.5 h-4 w-4 text-slate-600" />
             <div>
-              <p className="text-sm font-medium text-slate-900">Task Reminder Notifications</p>
+              <p className="text-sm font-medium text-slate-900">Reminder Notifications</p>
               <p className="text-xs text-slate-500">
-                Browser alerts when task reminders are due while the app is open (status:{' '}
+                Browser alerts for due tasks and important reminders while the app is open (status:{' '}
                 <span className="font-medium capitalize">{notifPermission}</span>)
               </p>
             </div>

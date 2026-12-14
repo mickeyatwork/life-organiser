@@ -1,5 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type {
+  ImportantReminder,
   InventoryItem,
   ItemPreset,
   Recipe,
@@ -14,7 +15,8 @@ export type SyncTable =
   | 'item_presets'
   | 'shopping_list_items'
   | 'todo_items'
-  | 'recipes';
+  | 'recipes'
+  | 'important_reminders';
 export type SyncOperation = 'upsert' | 'delete';
 
 export interface SyncMutation {
@@ -35,6 +37,7 @@ export interface HouseholdSnapshot {
   shoppingListItems: ShoppingListItem[];
   todoItems?: TodoItem[];
   recipes?: Recipe[];
+  importantReminders?: ImportantReminder[];
   updatedAt: string;
 }
 
