@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeStepAmount,
+  findDuplicateInventoryGroups,
+  findDuplicateInventoryItem,
   findDuplicateShoppingItem,
   findMissingLowStockItems,
   formatQuantity,
   getAllCategories,
   getExpiryInfo,
+  getShoppingSuggestions,
   isAlreadyOnShoppingList,
   isBuiltInCategory,
   isLowStock,
+  pickEarliestExpiry,
   sortShoppingItemsByCategory,
 } from './inventoryUtils';
 import type { InventoryItem, ShoppingListItem } from '../types/database';
@@ -264,5 +268,82 @@ describe('low stock and shopping list helpers', () => {
     expect(computeStepAmount('g')).toBe(50);
     expect(computeStepAmount('kg')).toBe(0.5);
     expect(computeStepAmount('pcs')).toBe(1);
+  });
+
+  it('suggests matching shopping items in realtime ranked by prefix and source', () => {
+    const suggestions = getShoppingSuggestions('mil', {
+      itemPresets: [
+        {
+          id: 'p-1',
+          household_id: 'hh-1',
+          name: 'Whole Milk',
+          category: 'Dairy & Eggs',
+          default_unit: 'L',
+          default_min_quantity: 1,
+          default_storage_area_id: 'area-1',
+          created_at: '',
+        },
+      ],
+      inventoryItems: [
+        baseItem, // "Milk"
+        { ...baseItem, id: 'item-2', name: 'Almond Milk', quantity: 0 },
+      ],
+      shoppingListItems: [
+        {
+          id: 'shop-1',
+          household_id: 'hh-1',
+          inventory_item_id: 'item-1',
+          target_storage_area_id: 'area-1',
+          name: 'Milk',
+          category: 'Dairy & Eggs',
+          quantity: 2,
+          unit: 'L',
+          is_checked: false,
+          created_at: '',
+          updated_at: '',
+        },
+      ],
+    });
+
+    expect(suggestions.map((s) => s.name)).toEqual(['Milk', 'Whole Milk', 'Almond Milk']);
+    expect(suggestions[0].onListQty).toBe(2);
+    expect(suggestions[0].inStockQty).toBe(1);
+    expect(suggestions[1].source).toBe('preset');
+    expect(getShoppingSuggestions('   ', { itemPresets: [], inventoryItems: [], shoppingListItems: [] })).toEqual([]);
+  });
+
+  it('finds duplicate inventory items in the same storage area and picks earliest expiry', () => {
+    const milkA: InventoryItem = { ...baseItem, id: 'm1', name: 'Milk', unit: 'bottles', quantity: 1 };
+    const milkB: InventoryItem = { ...baseItem, id: 'm2', name: ' milk ', unit: 'Bottles', quantity: 1 };
+    const milkOtherArea: InventoryItem = {
+      ...baseItem,
+      id: 'm3',
+      storage_area_id: 'area-2',
+      name: 'Milk',
+      unit: 'bottles',
+      quantity: 1,
+    };
+    const milkDiffUnit: InventoryItem = { ...baseItem, id: 'm4', name: 'Milk', unit: 'L', quantity: 2 };
+
+    expect(
+      findDuplicateInventoryItem(
+        { storage_area_id: 'area-1', name: 'Milk', unit: 'bottles' },
+        [milkA, milkOtherArea, milkDiffUnit],
+      )?.id,
+    ).toBe('m1');
+    expect(
+      findDuplicateInventoryItem(
+        { storage_area_id: 'area-1', name: 'Milk', unit: 'packs' },
+        [milkA],
+      ),
+    ).toBeNull();
+
+    const groups = findDuplicateInventoryGroups([milkA, milkB, milkOtherArea, milkDiffUnit]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].map((i) => i.id)).toEqual(['m1', 'm2']);
+
+    expect(pickEarliestExpiry('2026-12-10', '2026-12-05')).toBe('2026-12-05');
+    expect(pickEarliestExpiry(null, '2026-12-05')).toBe('2026-12-05');
+    expect(pickEarliestExpiry('2026-12-10', null)).toBe('2026-12-10');
   });
 });

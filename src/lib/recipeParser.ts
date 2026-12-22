@@ -402,6 +402,137 @@ export function getIngredientShopName(ing: Pick<RecipeIngredient, 'name' | 'shop
   return ing.shop_as?.trim() || ing.name.trim();
 }
 
+const PREP_MODIFIERS = new Set([
+  'fresh',
+  'freshly',
+  'chopped',
+  'diced',
+  'sliced',
+  'minced',
+  'grated',
+  'crushed',
+  'peeled',
+  'halved',
+  'quartered',
+  'shredded',
+  'cubed',
+  'julienned',
+  'trimmed',
+  'rinsed',
+  'drained',
+  'sifted',
+  'melted',
+  'softened',
+  'beaten',
+  'whisked',
+  'finely',
+  'roughly',
+  'thinly',
+  'thickly',
+  'small',
+  'medium',
+  'large',
+  'big',
+  'extra',
+  'ripe',
+  'raw',
+  'cooked',
+  'optional',
+]);
+
+/**
+ * Words that turn a generic single-word ingredient into a fundamentally different item
+ * (e.g. a recipe asking for "pepper" shouldn't match "Green Pepper", "butter" shouldn't
+ * match "Peanut Butter", "milk" shouldn't match "Coconut Milk").
+ */
+const DISTINCT_VARIANT_MODIFIERS: Record<string, Set<string>> = {
+  pepper: new Set([
+    'green',
+    'red',
+    'yellow',
+    'orange',
+    'bell',
+    'sweet',
+    'chilli',
+    'chili',
+    'jalapeno',
+    'cayenne',
+    'roasted',
+    'stuffed',
+  ]),
+  butter: new Set(['peanut', 'almond', 'cashew', 'cocoa', 'shea', 'apple', 'cookie']),
+  milk: new Set(['coconut', 'condensed', 'evaporated']),
+  flour: new Set(['almond', 'coconut', 'chickpea', 'corn', 'rice']),
+};
+
+function singularizeWord(word: string): string {
+  if (word.length <= 3) return word;
+  if (word.endsWith('ies') && word.length > 4) {
+    return `${word.slice(0, -3)}y`;
+  }
+  if (word.endsWith('oes') && word.length > 4) {
+    return word.slice(0, -2);
+  }
+  if (word.endsWith('ches') || word.endsWith('shes') || word.endsWith('xes')) {
+    return word.slice(0, -2);
+  }
+  if (word.endsWith('s') && !word.endsWith('ss') && !word.endsWith('us') && !word.endsWith('is')) {
+    return word.slice(0, -1);
+  }
+  return word;
+}
+
+function tokenizeIngredientName(name: string, stripPrepModifiers: boolean): string[] {
+  const cleaned = name
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .trim();
+  if (!cleaned) return [];
+  const meaningful = cleaned
+    .split(/\s+/)
+    .filter((tok) => tok && !/^\d+(?:g|kg|ml|l|oz|lb|lbs|pk|pack|packs)?$/.test(tok))
+    .map(singularizeWord);
+
+  if (!stripPrepModifiers) return meaningful;
+  const withoutPrep = meaningful.filter((tok) => !PREP_MODIFIERS.has(tok));
+  return withoutPrep.length > 0 ? withoutPrep : meaningful;
+}
+
+function getIngredientMatchScore(ingredientName: string, storedName: string): number {
+  const targetTokens = tokenizeIngredientName(ingredientName, true);
+  const storedTokens = tokenizeIngredientName(storedName, false);
+  if (targetTokens.length === 0 || storedTokens.length === 0) return 0;
+
+  // Exact normalized token match (e.g. "green peppers" <-> "Green Pepper")
+  if (
+    targetTokens.length === storedTokens.length &&
+    targetTokens.every((tok, idx) => tok === storedTokens[idx])
+  ) {
+    return 2;
+  }
+
+  // Subset match: every token in the requested ingredient must appear in the stored item,
+  // and the head noun (last token) must match so "milk" matches "Whole Milk" but not
+  // "Milk Chocolate", and "green pepper" never matches "Pepper" or "Black Pepper".
+  const targetHead = targetTokens[targetTokens.length - 1];
+  const storedHead = storedTokens[storedTokens.length - 1];
+  if (targetHead !== storedHead) return 0;
+
+  const storedSet = new Set(storedTokens);
+  if (!targetTokens.every((tok) => storedSet.has(tok))) return 0;
+
+  // Guard against generic single-word requests matching a distinct compound variant
+  if (targetTokens.length === 1) {
+    const excluded = DISTINCT_VARIANT_MODIFIERS[targetHead];
+    if (excluded && storedTokens.slice(0, -1).some((tok) => excluded.has(tok))) {
+      return 0;
+    }
+  }
+
+  return 1;
+}
+
 /**
  * Checks if a recipe ingredient appears to be in stock in the user's Inventory.
  */
@@ -409,15 +540,21 @@ export function matchIngredientInInventory(
   ingredientName: string,
   inventoryItems: InventoryItem[],
 ): InventoryItem | null {
-  const target = ingredientName.trim().toLowerCase();
+  const target = ingredientName.trim();
   if (!target) return null;
-  return (
-    inventoryItems.find((item) => {
-      if (item.quantity <= 0) return false;
-      const invName = item.name.trim().toLowerCase();
-      return invName === target || invName.includes(target) || target.includes(invName);
-    }) ?? null
-  );
+
+  let best: InventoryItem | null = null;
+  let bestScore = 0;
+  for (const item of inventoryItems) {
+    if (item.quantity <= 0) continue;
+    const score = getIngredientMatchScore(target, item.name);
+    if (score > bestScore) {
+      best = item;
+      bestScore = score;
+      if (score === 2) break;
+    }
+  }
+  return best;
 }
 
 /**
@@ -427,13 +564,19 @@ export function matchIngredientOnShoppingList(
   ingredientName: string,
   shoppingItems: ShoppingListItem[],
 ): ShoppingListItem | null {
-  const target = ingredientName.trim().toLowerCase();
+  const target = ingredientName.trim();
   if (!target) return null;
-  return (
-    shoppingItems.find((item) => {
-      if (item.is_checked) return false;
-      const shopName = item.name.trim().toLowerCase();
-      return shopName === target || shopName.includes(target) || target.includes(shopName);
-    }) ?? null
-  );
+
+  let best: ShoppingListItem | null = null;
+  let bestScore = 0;
+  for (const item of shoppingItems) {
+    if (item.is_checked) continue;
+    const score = getIngredientMatchScore(target, item.name);
+    if (score > bestScore) {
+      best = item;
+      bestScore = score;
+      if (score === 2) break;
+    }
+  }
+  return best;
 }

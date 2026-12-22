@@ -1,7 +1,11 @@
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Plus, Search, Sparkles, Table2 } from 'lucide-react';
-import { getExpiryInfo, isLowStock } from '../../lib/inventoryUtils';
+import { Layers, Plus, Search, Sparkles, Table2 } from 'lucide-react';
+import {
+  findDuplicateInventoryGroups,
+  getExpiryInfo,
+  isLowStock,
+} from '../../lib/inventoryUtils';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
 import { StorageAreaIcon, getStorageAreaLabel } from '../../components/inventory/StorageAreaBadge';
@@ -20,12 +24,18 @@ export function InventoryPage() {
 
   const { canEdit } = useAuth();
   const canEditInventory = canEdit('inventory');
-  const { storageAreas, inventoryItems, addStorageArea } = useData();
+  const { storageAreas, inventoryItems, addStorageArea, mergeDuplicateInventoryItems } = useData();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterMode>(initialFilter);
   const [showAreaModal, setShowAreaModal] = useState(false);
   const [showPresetsModal, setShowPresetsModal] = useState(false);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
+  const [merging, setMerging] = useState(false);
+
+  const duplicateGroups = useMemo(
+    () => findDuplicateInventoryGroups(inventoryItems),
+    [inventoryItems],
+  );
 
   const areaNameMap = useMemo(
     () => new Map(storageAreas.map((a) => [a.id, a.name])),
@@ -136,6 +146,30 @@ export function InventoryPage() {
           ))}
         </div>
       </div>
+
+      {canEditInventory && duplicateGroups.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-900">
+          <span>
+            {duplicateGroups.length} duplicate item group
+            {duplicateGroups.length === 1 ? '' : 's'} found (e.g.{' '}
+            <strong>{duplicateGroups[0][0].name}</strong>). Combine matching items in the same
+            storage area?
+          </span>
+          <button
+            type="button"
+            disabled={merging}
+            onClick={async () => {
+              setMerging(true);
+              await mergeDuplicateInventoryItems();
+              setMerging(false);
+            }}
+            className="flex items-center gap-1.5 rounded-xl bg-sky-700 px-3 py-1.5 font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
+          >
+            <Layers className="h-3.5 w-3.5" />
+            {merging ? 'Merging…' : 'Merge Duplicates'}
+          </button>
+        </div>
+      )}
 
       {showReport ? (
         <InventoryReportTable search={search} onEdit={setEditingItem} />

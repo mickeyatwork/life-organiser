@@ -115,6 +115,46 @@ describe('scaling and inventory matching', () => {
     expect(matchIngredientInInventory('butter', inv)).toBeNull();
   });
 
+  it('does not falsely match distinct variants like green pepper against pepper or black pepper', () => {
+    const makeInv = (id: string, name: string): InventoryItem => ({
+      id,
+      household_id: 'hh-1',
+      storage_area_id: 'area-1',
+      name,
+      category: 'Condiments & Sauces',
+      quantity: 1,
+      unit: 'jars',
+      min_quantity: 0,
+      expires_on: null,
+      barcode: null,
+      notes: null,
+      created_at: '',
+      updated_at: '',
+    });
+
+    const inv = [
+      makeInv('inv-pepper', 'Black Pepper'),
+      makeInv('inv-generic-pepper', 'Pepper'),
+      makeInv('inv-pb', 'Peanut Butter'),
+      makeInv('inv-garlic-powder', 'Garlic Powder'),
+      makeInv('inv-milk-choc', 'Milk Chocolate'),
+    ];
+
+    expect(matchIngredientInInventory('green pepper', inv)).toBeNull();
+    expect(matchIngredientInInventory('red pepper', inv)).toBeNull();
+    expect(matchIngredientInInventory('butter', inv)).toBeNull();
+    expect(matchIngredientInInventory('garlic', inv)).toBeNull();
+    expect(matchIngredientInInventory('milk', inv)).toBeNull();
+
+    // Still matches valid variants and prep-modified ingredients
+    expect(matchIngredientInInventory('black pepper', inv)?.id).toBe('inv-pepper');
+    expect(matchIngredientInInventory('pepper', inv)?.id).toBe('inv-generic-pepper');
+    expect(matchIngredientInInventory('diced green pepper', [makeInv('inv-gp', 'Green Peppers')])?.id).toBe(
+      'inv-gp',
+    );
+    expect(matchIngredientInInventory('pepper', [makeInv('inv-gp', 'Green Pepper')])).toBeNull();
+  });
+
   it('resolves shop_as ingredient overrides and matches shopping list items', () => {
     expect(getIngredientShopName({ name: 'egg yolk', shop_as: 'Eggs' })).toBe('Eggs');
     expect(getIngredientShopName({ name: 'egg yolk' })).toBe('egg yolk');
