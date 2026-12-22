@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent,
+} from 'react';
 import {
   ArrowUpDown,
   Check,
@@ -17,9 +25,11 @@ import {
   ITEM_CATEGORIES,
   findMissingLowStockItems,
   formatQuantity,
+  getShoppingSuggestions,
   isBuiltInCategory,
   normalizeCategoryOrder,
   sortShoppingItemsByCategory,
+  type ShoppingSuggestion,
 } from '../../lib/inventoryUtils';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
@@ -41,6 +51,7 @@ export function ShoppingListPage() {
     inventoryItems,
     itemPresets,
     shoppingListItems,
+    recipes,
     addShoppingItem,
     updateShoppingItem,
     toggleShoppingItem,
@@ -50,6 +61,8 @@ export function ShoppingListPage() {
   } = useData();
 
   const [newItemName, setNewItemName] = useState('');
+  const [suggestionsFocused, setSuggestionsFocused] = useState(false);
+  const [highlightedSuggestionIdx, setHighlightedSuggestionIdx] = useState(-1);
   const [notice, setNotice] = useState<string | null>(null);
   const [sortMode, setSortMode] = useState<ShoppingSortMode>('category');
   const [showOrderPanel, setShowOrderPanel] = useState(false);
@@ -228,6 +241,58 @@ export function ShoppingListPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [actionItemId]);
 
+  const suggestions = useMemo(
+    () =>
+      getShoppingSuggestions(newItemName, {
+        itemPresets,
+        inventoryItems,
+        shoppingListItems,
+        recipes,
+      }),
+    [newItemName, itemPresets, inventoryItems, shoppingListItems, recipes],
+  );
+
+  const showSuggestions = suggestionsFocused && suggestions.length > 0;
+
+  const handleAddSuggestion = async (suggestion: ShoppingSuggestion) => {
+    const outcome = await addShoppingItem({
+      name: suggestion.name,
+      category: suggestion.category,
+      quantity: 1,
+      unit: suggestion.unit,
+      inventory_item_id: suggestion.inventoryItemId,
+      target_storage_area_id: suggestion.targetStorageAreaId,
+    });
+    if (outcome === 'incremented') {
+      setNotice(`"${suggestion.name}" is already on your list — increased quantity by +1.`);
+    } else {
+      setNotice(null);
+    }
+    setNewItemName('');
+    setHighlightedSuggestionIdx(-1);
+    setSuggestionsFocused(false);
+  };
+
+  const handleQuickAddKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (!showSuggestions) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlightedSuggestionIdx((prev) => (prev + 1) % suggestions.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlightedSuggestionIdx((prev) => (prev <= 0 ? suggestions.length - 1 : prev - 1));
+    } else if (e.key === 'Escape') {
+      setSuggestionsFocused(false);
+      setHighlightedSuggestionIdx(-1);
+    } else if (e.key === 'Enter' && highlightedSuggestionIdx >= 0) {
+      const selected = suggestions[highlightedSuggestionIdx];
+      if (selected) {
+        e.preventDefault();
+        void handleAddSuggestion(selected);
+      }
+    }
+  };
+
   const handleQuickAdd = async (e: FormEvent) => {
     e.preventDefault();
     const trimmed = newItemName.trim();
@@ -255,6 +320,8 @@ export function ShoppingListPage() {
       setNotice(null);
     }
     setNewItemName('');
+    setHighlightedSuggestionIdx(-1);
+    setSuggestionsFocused(false);
   };
 
   const handlePullLowStock = async () => {
@@ -280,7 +347,7 @@ export function ShoppingListPage() {
       }
       canEdit={canEditShopping}
       actionsOpen={actionItemId === item.id}
-      onOpenActions={() => setActionItemId((prev) => (prev === item.id ? null : item.id))}
+      onOpenActions={() => setActionItemId(item.id)}
       onCloseActions={() => setActionItemId(null)}
       onToggle={() => {
         setActionItemId(null);
@@ -506,22 +573,107 @@ export function ShoppingListPage() {
       )}
 
       {canEditShopping && (
-        <form onSubmit={handleQuickAdd} className="flex gap-2">
-          <input
-            type="text"
-            value={newItemName}
-            onChange={(e) => setNewItemName(e.target.value)}
-            placeholder="Quick-add item (matches saved presets & dedupes automatically)…"
-            className="flex-1 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-sm shadow-2xs outline-none focus:border-slate-900"
-          />
-          <button
-            type="submit"
-            className="flex items-center gap-1 rounded-2xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
-          >
-            <Plus className="h-4 w-4" />
-            Add
-          </button>
-        </form>
+        <div className="relative">
+          <form onSubmit={handleQuickAdd} className="flex gap-2">
+            <input
+              type="text"
+              value={newItemName}
+              onChange={(e) => {
+                setNewItemName(e.target.value);
+                setSuggestionsFocused(true);
+                setHighlightedSuggestionIdx(-1);
+              }}
+              onFocus={() => setSuggestionsFocused(true)}
+              onBlur={() => setSuggestionsFocused(false)}
+              onKeyDown={handleQuickAddKeyDown}
+              autoComplete="off"
+              role="combobox"
+              aria-expanded={showSuggestions}
+              aria-autocomplete="list"
+              aria-controls="shopping-quick-add-suggestions"
+              placeholder="Quick-add or search saved items (presets, inventory, recipes)…"
+              className="flex-1 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-sm shadow-2xs outline-none focus:border-slate-900"
+            />
+            <button
+              type="submit"
+              className="flex items-center gap-1 rounded-2xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+            >
+              <Plus className="h-4 w-4" />
+              Add
+            </button>
+          </form>
+
+          {showSuggestions && (
+            <ul
+              id="shopping-quick-add-suggestions"
+              role="listbox"
+              className="absolute left-0 right-0 z-30 mt-1.5 max-h-72 overflow-y-auto rounded-2xl border border-slate-200 bg-white py-1.5 shadow-lg"
+            >
+              {suggestions.map((suggestion, idx) => {
+                const areaName = suggestion.targetStorageAreaId
+                  ? areaNameMap.get(suggestion.targetStorageAreaId)
+                  : null;
+                const isHighlighted = idx === highlightedSuggestionIdx;
+                return (
+                  <li key={suggestion.key} role="option" aria-selected={isHighlighted}>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        void handleAddSuggestion(suggestion);
+                      }}
+                      onMouseEnter={() => setHighlightedSuggestionIdx(idx)}
+                      className={`flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left transition ${
+                        isHighlighted ? 'bg-slate-100' : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-slate-900">
+                          {suggestion.name}
+                        </p>
+                        <p className="truncate text-xs text-slate-500">
+                          {suggestion.category} · {suggestion.unit}
+                          {areaName ? ` · → ${areaName}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {suggestion.onListQty !== null && (
+                          <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-800">
+                            On list ({suggestion.onListQty})
+                          </span>
+                        )}
+                        {suggestion.inStockQty !== null && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              suggestion.inStockQty > 0
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {suggestion.inStockQty > 0
+                              ? `In stock (${formatQuantity(suggestion.inStockQty, suggestion.unit)})`
+                              : 'Out of stock'}
+                          </span>
+                        )}
+                        {suggestion.source === 'preset' && suggestion.inStockQty === null && (
+                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+                            Preset
+                          </span>
+                        )}
+                        {suggestion.source === 'recipe' && (
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                            Recipe
+                          </span>
+                        )}
+                        <Plus className="h-3.5 w-3.5 text-slate-400" />
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
       )}
 
       {shoppingListItems.length === 0 ? (
@@ -623,7 +775,7 @@ function ShoppingRowCard({
 }) {
   const timerRef = useRef<number | null>(null);
   const startPosRef = useRef<{ x: number; y: number } | null>(null);
-  const longPressTriggeredRef = useRef(false);
+  const suppressClickUntilRef = useRef(0);
 
   const clearTimer = () => {
     if (timerRef.current !== null) {
@@ -635,16 +787,18 @@ function ShoppingRowCard({
 
   useEffect(() => clearTimer, []);
 
+  const triggerLongPressActions = () => {
+    clearTimer();
+    suppressClickUntilRef.current = Date.now() + 700;
+    onOpenActions();
+  };
+
   const handlePointerDown = (e: PointerEvent<HTMLButtonElement>) => {
     if (!canEdit || e.button === 2) return;
-    longPressTriggeredRef.current = false;
-    startPosRef.current = { x: e.clientX, y: e.clientY };
     clearTimer();
     startPosRef.current = { x: e.clientX, y: e.clientY };
     timerRef.current = window.setTimeout(() => {
-      longPressTriggeredRef.current = true;
-      timerRef.current = null;
-      onOpenActions();
+      triggerLongPressActions();
     }, LONG_PRESS_MS);
   };
 
@@ -658,8 +812,8 @@ function ShoppingRowCard({
   };
 
   const handleClick = () => {
-    if (longPressTriggeredRef.current) {
-      longPressTriggeredRef.current = false;
+    if (Date.now() < suppressClickUntilRef.current) {
+      suppressClickUntilRef.current = 0;
       return;
     }
     if (actionsOpen) {
@@ -676,8 +830,7 @@ function ShoppingRowCard({
       onContextMenu={(e) => {
         if (!canEdit) return;
         e.preventDefault();
-        clearTimer();
-        onOpenActions();
+        triggerLongPressActions();
       }}
       className={`overflow-hidden rounded-2xl border shadow-2xs transition ${
         actionsOpen
@@ -694,8 +847,11 @@ function ShoppingRowCard({
         onPointerMove={handlePointerMove}
         onPointerUp={clearTimer}
         onPointerCancel={clearTimer}
-        onPointerLeave={clearTimer}
+        onPointerLeave={(e) => {
+          if (e.pointerType !== 'touch') clearTimer();
+        }}
         onClick={handleClick}
+        style={{ WebkitTouchCallout: 'none' }}
         className="flex w-full select-none items-center gap-3 px-4 py-3 text-left disabled:cursor-default"
       >
         <span

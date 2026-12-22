@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { ArrowLeft, Layers, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { findDuplicateInventoryGroups } from '../../lib/inventoryUtils';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
 import { StorageAreaIcon, getStorageAreaLabel } from '../../components/inventory/StorageAreaBadge';
@@ -14,22 +15,34 @@ export function StorageAreaPage() {
   const navigate = useNavigate();
   const { canEdit } = useAuth();
   const canEditInventory = canEdit('inventory');
-  const { storageAreas, inventoryItems, updateStorageArea, deleteStorageArea } = useData();
+  const {
+    storageAreas,
+    inventoryItems,
+    updateStorageArea,
+    deleteStorageArea,
+    mergeDuplicateInventoryItems,
+  } = useData();
 
   const area = storageAreas.find((a) => a.id === areaId);
   const [search, setSearch] = useState('');
   const [showAddItem, setShowAddItem] = useState(false);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
   const [editingArea, setEditingArea] = useState(false);
+  const [merging, setMerging] = useState(false);
+
+  const areaItems = useMemo(
+    () => inventoryItems.filter((i) => i.storage_area_id === areaId),
+    [inventoryItems, areaId],
+  );
+
+  const duplicateGroups = useMemo(() => findDuplicateInventoryGroups(areaItems), [areaItems]);
 
   const items = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return inventoryItems.filter(
-      (i) =>
-        i.storage_area_id === areaId &&
-        (!q || i.name.toLowerCase().includes(q) || i.category.toLowerCase().includes(q)),
+    return areaItems.filter(
+      (i) => !q || i.name.toLowerCase().includes(q) || i.category.toLowerCase().includes(q),
     );
-  }, [inventoryItems, areaId, search]);
+  }, [areaItems, search]);
 
   if (!area) {
     return (
@@ -115,6 +128,28 @@ export function StorageAreaPage() {
           className="w-full rounded-2xl border border-slate-200 bg-white py-2.5 pr-4 pl-10 text-sm shadow-2xs outline-none focus:border-slate-900"
         />
       </div>
+
+      {canEditInventory && duplicateGroups.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-900">
+          <span>
+            Duplicate entries found in {area.name} (e.g.{' '}
+            <strong>{duplicateGroups[0][0].name}</strong>). Combine them to sum quantities?
+          </span>
+          <button
+            type="button"
+            disabled={merging}
+            onClick={async () => {
+              setMerging(true);
+              await mergeDuplicateInventoryItems(area.id);
+              setMerging(false);
+            }}
+            className="flex items-center gap-1.5 rounded-xl bg-sky-700 px-3 py-1.5 font-semibold text-white hover:bg-sky-800 disabled:opacity-50"
+          >
+            <Layers className="h-3.5 w-3.5" />
+            {merging ? 'Merging…' : 'Merge Duplicates'}
+          </button>
+        </div>
+      )}
 
       {items.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">

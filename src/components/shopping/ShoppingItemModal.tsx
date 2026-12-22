@@ -1,6 +1,12 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { Sparkles, X } from 'lucide-react';
-import { DEFAULT_ITEM_UNIT, ITEM_UNITS, getAllCategories } from '../../lib/inventoryUtils';
+import {
+  DEFAULT_ITEM_UNIT,
+  ITEM_UNITS,
+  getAllCategories,
+  getShoppingSuggestions,
+  type ShoppingSuggestion,
+} from '../../lib/inventoryUtils';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
 import { ManagePresetsModal } from '../inventory/ManagePresetsModal';
@@ -13,19 +19,48 @@ interface ShoppingItemModalProps {
 
 export function ShoppingItemModal({ initial, onClose }: ShoppingItemModalProps) {
   const { preferences } = useAuth();
-  const { storageAreas, itemPresets, addShoppingItem, updateShoppingItem } = useData();
+  const {
+    storageAreas,
+    itemPresets,
+    inventoryItems,
+    shoppingListItems,
+    recipes,
+    addShoppingItem,
+    updateShoppingItem,
+  } = useData();
   const allCategories = getAllCategories(
     preferences.customCategories,
     preferences.shoppingCategoryOrder,
   );
 
   const [name, setName] = useState(initial?.name ?? '');
+  const [nameFocused, setNameFocused] = useState(false);
   const [category, setCategory] = useState(initial?.category ?? 'Other');
   const [quantity, setQuantity] = useState(initial ? String(initial.quantity) : '1');
   const [unit, setUnit] = useState(initial?.unit ?? DEFAULT_ITEM_UNIT);
   const [targetAreaId, setTargetAreaId] = useState(initial?.target_storage_area_id ?? '');
   const [managePresetsOpen, setManagePresetsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const nameSuggestions = useMemo(
+    () =>
+      initial
+        ? []
+        : getShoppingSuggestions(
+            name,
+            { itemPresets, inventoryItems, shoppingListItems, recipes },
+            6,
+          ),
+    [initial, name, itemPresets, inventoryItems, shoppingListItems, recipes],
+  );
+
+  const handleApplySuggestion = (s: ShoppingSuggestion) => {
+    setName(s.name);
+    setCategory(s.category);
+    setUnit(s.unit);
+    setTargetAreaId(s.targetStorageAreaId ?? '');
+    setNameFocused(false);
+  };
 
   const handleApplyPreset = (presetId: string) => {
     const preset = itemPresets.find((p) => p.id === presetId);
@@ -111,17 +146,44 @@ export function ShoppingItemModal({ initial, onClose }: ShoppingItemModalProps) 
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
+          <div className="relative">
             <label className="mb-1 block text-sm font-medium text-slate-700">Item Name</label>
             <input
               type="text"
               required
               autoFocus
+              autoComplete="off"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value);
+                setNameFocused(true);
+              }}
+              onFocus={() => setNameFocused(true)}
+              onBlur={() => setNameFocused(false)}
               placeholder="e.g. Whole Milk, Chicken Breast"
               className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-slate-900"
             />
+            {nameFocused && nameSuggestions.length > 0 && (
+              <ul className="absolute left-0 right-0 z-30 mt-1 max-h-48 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
+                {nameSuggestions.map((s) => (
+                  <li key={s.key}>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        handleApplySuggestion(s);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs hover:bg-slate-50"
+                    >
+                      <span className="truncate font-semibold text-slate-900">{s.name}</span>
+                      <span className="shrink-0 text-[11px] text-slate-500">
+                        {s.category} · {s.unit}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3">

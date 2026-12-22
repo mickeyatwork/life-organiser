@@ -1,4 +1,10 @@
-import type { InventoryItem, ShoppingListItem, StorageAreaType } from '../types/database';
+import type {
+  InventoryItem,
+  ItemPreset,
+  Recipe,
+  ShoppingListItem,
+  StorageAreaType,
+} from '../types/database';
 
 export const ITEM_CATEGORIES = [
   'Produce',
@@ -153,6 +159,53 @@ export function isAlreadyOnShoppingList(
 }
 
 /**
+ * Finds an existing inventory item in the same storage area with the same name and unit.
+ */
+export function findDuplicateInventoryItem(
+  input: { storage_area_id: string; name: string; unit?: string },
+  inventoryItems: InventoryItem[],
+): InventoryItem | null {
+  const normalizedName = input.name.trim().toLowerCase();
+  const normalizedUnit = (input.unit || DEFAULT_ITEM_UNIT).trim().toLowerCase();
+  if (!normalizedName || !input.storage_area_id) return null;
+  return (
+    inventoryItems.find(
+      (item) =>
+        item.storage_area_id === input.storage_area_id &&
+        item.name.trim().toLowerCase() === normalizedName &&
+        item.unit.trim().toLowerCase() === normalizedUnit,
+    ) ?? null
+  );
+}
+
+/**
+ * Returns the earlier of two YYYY-MM-DD expiry dates (or whichever is non-null).
+ */
+export function pickEarliestExpiry(a: string | null, b: string | null): string | null {
+  if (!a) return b;
+  if (!b) return a;
+  return a <= b ? a : b;
+}
+
+/**
+ * Groups duplicate inventory items sharing the same storage area, normalized name, and unit.
+ * Only groups with 2 or more entries are returned.
+ */
+export function findDuplicateInventoryGroups(inventoryItems: InventoryItem[]): InventoryItem[][] {
+  const groups = new Map<string, InventoryItem[]>();
+  for (const item of inventoryItems) {
+    const key = `${item.storage_area_id}::${item.name.trim().toLowerCase()}::${item.unit.trim().toLowerCase()}`;
+    const list = groups.get(key);
+    if (list) {
+      list.push(item);
+    } else {
+      groups.set(key, [item]);
+    }
+  }
+  return Array.from(groups.values()).filter((g) => g.length > 1);
+}
+
+/**
  * Finds an existing unchecked shopping list item matching by inventory link or normalized name.
  */
 export function findDuplicateShoppingItem(
@@ -291,6 +344,165 @@ export function findMissingLowStockItems(
     }
   }
   return result;
+}
+
+export interface ShoppingSuggestion {
+  key: string;
+  name: string;
+  category: string;
+  unit: string;
+  targetStorageAreaId: string | null;
+  inventoryItemId: string | null;
+  source: 'preset' | 'inventory' | 'shopping' | 'recipe';
+  inStockQty: number | null;
+  onListQty: number | null;
+}
+
+/**
+ * Returns realtime item suggestions for the shopping list based on what the user is typing.
+ * Pulls from saved presets, inventory items, existing shopping list items, and recipe ingredients,
+ * deduplicated by name and ranked by prefix match then word match then substring match.
+ */
+export function getShoppingSuggestions(
+  query: string,
+  sources: {
+    itemPresets: ItemPreset[];
+    inventoryItems: InventoryItem[];
+    shoppingListItems: ShoppingListItem[];
+    recipes?: Recipe[];
+  },
+  limit = 8,
+): ShoppingSuggestion[] {
+  const normalizedQuery = query.trim().toLowerCase();
+  if (!normalizedQuery) return [];
+
+  const byKey = new Map<string, ShoppingSuggestion>();
+
+  // Aggregate total stock per normalized inventory item name
+  const stockByName = new Map<string, { qty: number; unit: string; item: InventoryItem }>();
+  for (const inv of sources.inventoryItems) {
+    const key = inv.name.trim().toLowerCase();
+    if (!key) continue;
+    const existing = stockByName.get(key);
+    if (existing) {
+      existing.qty = Number((existing.qty + inv.quantity).toFixed(2));
+    } else {
+      stockByName.set(key, { qty: inv.quantity, unit: inv.unit, item: inv });
+    }
+  }
+
+  // Track unchecked shopping list items
+  const onListByName = new Map<string, ShoppingListItem>();
+  for (const s of sources.shoppingListItems) {
+    if (s.is_checked) continue;
+    const key = s.name.trim().toLowerCase();
+    if (key && !onListByName.has(key)) {
+      onListByName.set(key, s);
+    }
+  }
+
+  // 1. Saved presets (highest priority metadata)
+  for (const preset of sources.itemPresets) {
+    const key = preset.name.trim().toLowerCase();
+    if (!key || byKey.has(key)) continue;
+    const stock = stockByName.get(key);
+    const onList = onListByName.get(key);
+    byKey.set(key, {
+      key,
+      name: preset.name.trim(),
+      category: preset.category,
+      unit: preset.default_unit,
+      targetStorageAreaId: preset.default_storage_area_id ?? stock?.item.storage_area_id ?? null,
+      inventoryItemId: stock?.item.id ?? null,
+      source: 'preset',
+      inStockQty: stock ? stock.qty : null,
+      onListQty: onList ? onList.quantity : null,
+    });
+  }
+
+  // 2. Inventory items
+  for (const [key, stock] of stockByName) {
+    if (byKey.has(key)) continue;
+    const onList = onListByName.get(key);
+    byKey.set(key, {
+      key,
+      name: stock.item.name.trim(),
+      category: stock.item.category,
+      unit: stock.item.unit,
+      targetStorageAreaId: stock.item.storage_area_id,
+      inventoryItemId: stock.item.id,
+      source: 'inventory',
+      inStockQty: stock.qty,
+      onListQty: onList ? onList.quantity : null,
+    });
+  }
+
+  // 3. Existing shopping list items (including checked ones as recent history)
+  for (const s of sources.shoppingListItems) {
+    const key = s.name.trim().toLowerCase();
+    if (!key || byKey.has(key)) continue;
+    const onList = onListByName.get(key);
+    byKey.set(key, {
+      key,
+      name: s.name.trim(),
+      category: s.category,
+      unit: s.unit,
+      targetStorageAreaId: s.target_storage_area_id,
+      inventoryItemId: s.inventory_item_id,
+      source: 'shopping',
+      inStockQty: null,
+      onListQty: onList ? onList.quantity : null,
+    });
+  }
+
+  // 4. Recipe ingredients (shop_as or name)
+  for (const recipe of sources.recipes ?? []) {
+    for (const ing of recipe.ingredients) {
+      const displayName = (ing.shop_as?.trim() || ing.name.trim());
+      const key = displayName.toLowerCase();
+      if (!key || byKey.has(key)) continue;
+      byKey.set(key, {
+        key,
+        name: displayName,
+        category: 'Other',
+        unit: ing.unit || DEFAULT_ITEM_UNIT,
+        targetStorageAreaId: null,
+        inventoryItemId: null,
+        source: 'recipe',
+        inStockQty: null,
+        onListQty: null,
+      });
+    }
+  }
+
+  const sourcePriority: Record<ShoppingSuggestion['source'], number> = {
+    preset: 0,
+    inventory: 1,
+    shopping: 2,
+    recipe: 3,
+  };
+
+  const matched: { item: ShoppingSuggestion; matchRank: number }[] = [];
+  for (const item of byKey.values()) {
+    if (!item.key.includes(normalizedQuery)) continue;
+    let matchRank = 2;
+    if (item.key.startsWith(normalizedQuery)) {
+      matchRank = 0;
+    } else if (item.key.split(/\s+/).some((word) => word.startsWith(normalizedQuery))) {
+      matchRank = 1;
+    }
+    matched.push({ item, matchRank });
+  }
+
+  matched.sort((a, b) => {
+    if (a.matchRank !== b.matchRank) return a.matchRank - b.matchRank;
+    if (sourcePriority[a.item.source] !== sourcePriority[b.item.source]) {
+      return sourcePriority[a.item.source] - sourcePriority[b.item.source];
+    }
+    return a.item.name.localeCompare(b.item.name);
+  });
+
+  return matched.slice(0, limit).map((m) => m.item);
 }
 
 export interface BarcodeProductInfo {

@@ -23,10 +23,13 @@ import {
 } from '../lib/syncEngine';
 import {
   DEFAULT_ITEM_UNIT,
+  findDuplicateInventoryGroups,
+  findDuplicateInventoryItem,
   findDuplicateShoppingItem,
   getTotalStockForItem,
   isAlreadyOnShoppingList,
   isLowStock,
+  pickEarliestExpiry,
 } from '../lib/inventoryUtils';
 import { useAuth } from './AuthContext';
 import type {
@@ -95,6 +98,7 @@ interface DataContextValue {
     patch: Partial<Omit<InventoryItem, 'id' | 'household_id' | 'created_at'>>,
   ) => Promise<void>;
   deleteInventoryItem: (id: string) => Promise<void>;
+  mergeDuplicateInventoryItems: (areaId?: string) => Promise<number>;
   savePreset: (input: {
     name: string;
     category: string;
@@ -682,19 +686,70 @@ export function DataProvider({ children }: { children: ReactNode }) {
     async (input) => {
       if (!householdId) throw new Error('No active household');
       const now = new Date().toISOString();
+      const trimmedName = input.name.trim();
+      const resolvedUnit = input.unit || DEFAULT_ITEM_UNIT;
+      const incomingQty = Math.max(0, input.quantity);
+      const incomingNotes = input.notes?.trim() || null;
+
+      // Group/merge with an existing item in the same storage area with the same name & unit
+      const existing = findDuplicateInventoryItem(
+        {
+          storage_area_id: input.storage_area_id,
+          name: trimmedName,
+          unit: resolvedUnit,
+        },
+        stateRef.current.inventoryItems,
+      );
+
+      if (existing) {
+        const mergedNotes =
+          existing.notes && incomingNotes && existing.notes !== incomingNotes
+            ? `${existing.notes}; ${incomingNotes}`
+            : (existing.notes ?? incomingNotes);
+        const updated: InventoryItem = {
+          ...existing,
+          category:
+            existing.category === 'Other' && input.category && input.category !== 'Other'
+              ? input.category
+              : existing.category,
+          quantity: Number((existing.quantity + incomingQty).toFixed(2)),
+          min_quantity:
+            input.auto_restock === false
+              ? existing.min_quantity
+              : Math.max(existing.min_quantity, Math.max(0, input.min_quantity ?? 0)),
+          expires_on: pickEarliestExpiry(existing.expires_on, input.expires_on || null),
+          barcode: existing.barcode ?? input.barcode ?? null,
+          notes: mergedNotes,
+          updated_at: now,
+        };
+        const nextItems = stateRef.current.inventoryItems.map((i) =>
+          i.id === existing.id ? updated : i,
+        );
+        stateRef.current = { ...stateRef.current, inventoryItems: nextItems };
+        setInventoryItems(nextItems);
+        await persistSnapshot(householdId, stateRef.current);
+        await mutate(
+          'inventory_items',
+          'upsert',
+          updated.id,
+          updated as unknown as Record<string, unknown>,
+        );
+        return updated;
+      }
+
       const item: InventoryItem = {
         id: crypto.randomUUID(),
         household_id: householdId,
         storage_area_id: input.storage_area_id,
-        name: input.name.trim(),
+        name: trimmedName,
         category: input.category || 'Other',
-        quantity: Math.max(0, input.quantity),
-        unit: input.unit || DEFAULT_ITEM_UNIT,
+        quantity: incomingQty,
+        unit: resolvedUnit,
         min_quantity: input.auto_restock === false ? 0 : Math.max(0, input.min_quantity ?? 0),
         auto_restock: input.auto_restock ?? true,
         expires_on: input.expires_on || null,
         barcode: input.barcode || null,
-        notes: input.notes?.trim() || null,
+        notes: incomingNotes,
         created_at: now,
         updated_at: now,
       };
@@ -709,6 +764,117 @@ export function DataProvider({ children }: { children: ReactNode }) {
     },
     [householdId, persistSnapshot, mutate],
   );
+
+  const mergeDuplicateInventoryItems: DataContextValue['mergeDuplicateInventoryItems'] =
+    useCallback(
+      async (areaId) => {
+        if (!householdId) return 0;
+        const scoped = areaId
+          ? stateRef.current.inventoryItems.filter((i) => i.storage_area_id === areaId)
+          : stateRef.current.inventoryItems;
+        const groups = findDuplicateInventoryGroups(scoped);
+        if (groups.length === 0) return 0;
+
+        const now = new Date().toISOString();
+        const updatesById = new Map<string, InventoryItem>();
+        const deleteIds = new Set<string>();
+        const redirectIds = new Map<string, string>();
+
+        for (const group of groups) {
+          const sorted = [...group].sort((a, b) => {
+            if (b.min_quantity !== a.min_quantity) return b.min_quantity - a.min_quantity;
+            return a.created_at.localeCompare(b.created_at);
+          });
+          const primary = sorted[0];
+          const duplicates = sorted.slice(1);
+
+          let totalQty = primary.quantity;
+          let earliestExpiry = primary.expires_on;
+          let maxMinQty = primary.min_quantity;
+          let category = primary.category;
+          let barcode = primary.barcode;
+          const noteParts: string[] = primary.notes ? [primary.notes] : [];
+
+          for (const dup of duplicates) {
+            totalQty += dup.quantity;
+            earliestExpiry = pickEarliestExpiry(earliestExpiry, dup.expires_on);
+            maxMinQty = Math.max(maxMinQty, dup.min_quantity);
+            if (category === 'Other' && dup.category && dup.category !== 'Other') {
+              category = dup.category;
+            }
+            if (!barcode && dup.barcode) {
+              barcode = dup.barcode;
+            }
+            if (dup.notes && !noteParts.includes(dup.notes)) {
+              noteParts.push(dup.notes);
+            }
+            deleteIds.add(dup.id);
+            redirectIds.set(dup.id, primary.id);
+          }
+
+          updatesById.set(primary.id, {
+            ...primary,
+            category,
+            quantity: Number(totalQty.toFixed(2)),
+            min_quantity: maxMinQty,
+            expires_on: earliestExpiry,
+            barcode,
+            notes: noteParts.length > 0 ? noteParts.join('; ') : null,
+            updated_at: now,
+          });
+        }
+
+        const nextItems = stateRef.current.inventoryItems
+          .filter((i) => !deleteIds.has(i.id))
+          .map((i) => updatesById.get(i.id) ?? i);
+
+        const updatedShoppingItems: ShoppingListItem[] = [];
+        const nextShopping = stateRef.current.shoppingListItems.map((s) => {
+          if (s.inventory_item_id && redirectIds.has(s.inventory_item_id)) {
+            const updated: ShoppingListItem = {
+              ...s,
+              inventory_item_id: redirectIds.get(s.inventory_item_id)!,
+              updated_at: now,
+            };
+            updatedShoppingItems.push(updated);
+            return updated;
+          }
+          return s;
+        });
+
+        stateRef.current = {
+          ...stateRef.current,
+          inventoryItems: nextItems,
+          shoppingListItems: nextShopping,
+        };
+        setInventoryItems(nextItems);
+        setShoppingListItems(nextShopping);
+        await persistSnapshot(householdId, stateRef.current);
+
+        for (const updated of updatesById.values()) {
+          await mutate(
+            'inventory_items',
+            'upsert',
+            updated.id,
+            updated as unknown as Record<string, unknown>,
+          );
+        }
+        for (const updatedShop of updatedShoppingItems) {
+          await mutate(
+            'shopping_list_items',
+            'upsert',
+            updatedShop.id,
+            updatedShop as unknown as Record<string, unknown>,
+          );
+        }
+        for (const delId of deleteIds) {
+          await mutate('inventory_items', 'delete', delId);
+        }
+
+        return deleteIds.size;
+      },
+      [householdId, persistSnapshot, mutate],
+    );
 
   const deleteInventoryItem: DataContextValue['deleteInventoryItem'] = useCallback(
     async (id) => {
@@ -923,14 +1089,28 @@ export function DataProvider({ children }: { children: ReactNode }) {
           continue;
         }
         if (entry.action === 'restock' && entry.targetStorageAreaId) {
-          const existingInv = entry.inventoryItemId
+          const linkedInv = entry.inventoryItemId
             ? stateRef.current.inventoryItems.find((i) => i.id === entry.inventoryItemId)
             : null;
+          const existingInv =
+            linkedInv &&
+            linkedInv.storage_area_id === entry.targetStorageAreaId &&
+            linkedInv.unit.trim().toLowerCase() === entry.unit.trim().toLowerCase()
+              ? linkedInv
+              : findDuplicateInventoryItem(
+                  {
+                    storage_area_id: entry.targetStorageAreaId,
+                    name: entry.name,
+                    unit: entry.unit,
+                  },
+                  stateRef.current.inventoryItems,
+                );
 
-          if (existingInv && existingInv.storage_area_id === entry.targetStorageAreaId) {
+          if (existingInv) {
             await updateInventoryItem(existingInv.id, {
+              category: entry.category,
               quantity: Number((existingInv.quantity + entry.quantity).toFixed(2)),
-              ...(entry.expiresOn ? { expires_on: entry.expiresOn } : {}),
+              expires_on: pickEarliestExpiry(existingInv.expires_on, entry.expiresOn || null),
             });
           } else {
             await addInventoryItem({
@@ -1227,6 +1407,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         addInventoryItem,
         updateInventoryItem,
         deleteInventoryItem,
+        mergeDuplicateInventoryItems,
         savePreset,
         updatePreset,
         deletePreset,
