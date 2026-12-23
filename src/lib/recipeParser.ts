@@ -438,7 +438,52 @@ const PREP_MODIFIERS = new Set([
   'raw',
   'cooked',
   'optional',
+  'cracked',
+  'coarse',
+  'coarsely',
 ]);
+
+const MEAT_HEAD_NOUNS = new Set(['beef', 'pork', 'lamb', 'turkey', 'chicken', 'veal']);
+
+const INDIVISIBLE_COMPOUND_PHRASES = [
+  'half and half',
+  'mac and cheese',
+  'macaroni and cheese',
+  'sweet and sour',
+  'pork and beans',
+  'bread and butter',
+  'cookies and cream',
+  'salt and vinegar',
+  'cheese and onion',
+];
+
+function stripServingSuffix(name: string): string {
+  return name
+    .replace(/(?:,\s*|\s+)(?:to taste|for seasoning|for serving|as needed|as required)\s*$/i, '')
+    .trim();
+}
+
+/**
+ * Splits a combined recipe ingredient line like "salt and pepper" or
+ * "salt & freshly ground black pepper" into individual ingredient names so each
+ * can be checked against inventory or added to the shopping list separately.
+ */
+export function splitCompoundIngredient(ingredientName: string): string[] {
+  const cleaned = stripServingSuffix(ingredientName.trim());
+  if (!cleaned) return [];
+
+  const normalized = cleaned.toLowerCase().replace(/&/g, 'and').replace(/\s+/g, ' ');
+  if (INDIVISIBLE_COMPOUND_PHRASES.some((phrase) => normalized.includes(phrase))) {
+    return [cleaned];
+  }
+
+  const parts = cleaned
+    .split(/\s+(?:and|&)\s+/i)
+    .map((part) => stripServingSuffix(part))
+    .filter(Boolean);
+
+  return parts.length > 1 ? parts : [cleaned];
+}
 
 /**
  * Words that turn a generic single-word ingredient into a fundamentally different item
@@ -483,7 +528,7 @@ function singularizeWord(word: string): string {
 }
 
 function tokenizeIngredientName(name: string, stripPrepModifiers: boolean): string[] {
-  const cleaned = name
+  const cleaned = stripServingSuffix(name)
     .toLowerCase()
     .replace(/\([^)]*\)/g, ' ')
     .replace(/[^a-z0-9\s]/g, ' ')
@@ -495,7 +540,12 @@ function tokenizeIngredientName(name: string, stripPrepModifiers: boolean): stri
     .map(singularizeWord);
 
   if (!stripPrepModifiers) return meaningful;
-  const withoutPrep = meaningful.filter((tok) => !PREP_MODIFIERS.has(tok));
+  const head = meaningful[meaningful.length - 1];
+  const withoutPrep = meaningful.filter((tok) => {
+    if (PREP_MODIFIERS.has(tok)) return false;
+    if (tok === 'ground' && !MEAT_HEAD_NOUNS.has(head)) return false;
+    return true;
+  });
   return withoutPrep.length > 0 ? withoutPrep : meaningful;
 }
 
@@ -533,10 +583,7 @@ function getIngredientMatchScore(ingredientName: string, storedName: string): nu
   return 1;
 }
 
-/**
- * Checks if a recipe ingredient appears to be in stock in the user's Inventory.
- */
-export function matchIngredientInInventory(
+function matchSingleIngredientInInventory(
   ingredientName: string,
   inventoryItems: InventoryItem[],
 ): InventoryItem | null {
@@ -558,9 +605,32 @@ export function matchIngredientInInventory(
 }
 
 /**
- * Checks if a recipe ingredient is already on the unchecked Shopping List.
+ * Checks if a recipe ingredient appears to be in stock in the user's Inventory.
+ * Compound ingredients like "salt and pepper" are considered in stock only if every part is in stock.
  */
-export function matchIngredientOnShoppingList(
+export function matchIngredientInInventory(
+  ingredientName: string,
+  inventoryItems: InventoryItem[],
+): InventoryItem | null {
+  const target = ingredientName.trim();
+  if (!target) return null;
+
+  const directMatch = matchSingleIngredientInInventory(target, inventoryItems);
+  if (directMatch) return directMatch;
+
+  const parts = splitCompoundIngredient(target);
+  if (parts.length <= 1) return null;
+
+  let firstMatch: InventoryItem | null = null;
+  for (const part of parts) {
+    const match = matchSingleIngredientInInventory(part, inventoryItems);
+    if (!match) return null;
+    if (!firstMatch) firstMatch = match;
+  }
+  return firstMatch;
+}
+
+function matchSingleIngredientOnShoppingList(
   ingredientName: string,
   shoppingItems: ShoppingListItem[],
 ): ShoppingListItem | null {
@@ -579,4 +649,95 @@ export function matchIngredientOnShoppingList(
     }
   }
   return best;
+}
+
+/**
+ * Checks if a recipe ingredient is already on the unchecked Shopping List.
+ * Compound ingredients like "salt and pepper" match if every part is on the list.
+ */
+export function matchIngredientOnShoppingList(
+  ingredientName: string,
+  shoppingItems: ShoppingListItem[],
+): ShoppingListItem | null {
+  const target = ingredientName.trim();
+  if (!target) return null;
+
+  const directMatch = matchSingleIngredientOnShoppingList(target, shoppingItems);
+  if (directMatch) return directMatch;
+
+  const parts = splitCompoundIngredient(target);
+  if (parts.length <= 1) return null;
+
+  let firstMatch: ShoppingListItem | null = null;
+  for (const part of parts) {
+    const match = matchSingleIngredientOnShoppingList(part, shoppingItems);
+    if (!match) return null;
+    if (!firstMatch) firstMatch = match;
+  }
+  return firstMatch;
+}
+
+export interface IngredientPartStatus {
+  name: string;
+  inStock: boolean;
+  onList: boolean;
+}
+
+export interface IngredientStockSummary {
+  status: 'in_stock' | 'partial' | 'missing';
+  inStockCount: number;
+  totalParts: number;
+  parts: IngredientPartStatus[];
+  onList: boolean;
+}
+
+/**
+ * Evaluates full, partial, or missing stock status for a recipe ingredient,
+ * including per-part breakdown for compound ingredients like "salt and pepper".
+ */
+export function getIngredientStockSummary(
+  ingredientName: string,
+  inventoryItems: InventoryItem[],
+  shoppingItems: ShoppingListItem[],
+): IngredientStockSummary {
+  const target = ingredientName.trim();
+  if (!target) {
+    return { status: 'missing', inStockCount: 0, totalParts: 1, parts: [], onList: false };
+  }
+
+  if (matchSingleIngredientInInventory(target, inventoryItems)) {
+    return { status: 'in_stock', inStockCount: 1, totalParts: 1, parts: [], onList: false };
+  }
+
+  const splitParts = splitCompoundIngredient(target);
+  if (splitParts.length <= 1) {
+    return {
+      status: 'missing',
+      inStockCount: 0,
+      totalParts: 1,
+      parts: [],
+      onList: Boolean(matchSingleIngredientOnShoppingList(target, shoppingItems)),
+    };
+  }
+
+  const parts: IngredientPartStatus[] = splitParts.map((name) => {
+    const inStock = Boolean(matchSingleIngredientInInventory(name, inventoryItems));
+    const onList = !inStock && Boolean(matchSingleIngredientOnShoppingList(name, shoppingItems));
+    return { name, inStock, onList };
+  });
+
+  const inStockCount = parts.filter((p) => p.inStock).length;
+  const totalParts = parts.length;
+  const status =
+    inStockCount === totalParts ? 'in_stock' : inStockCount > 0 ? 'partial' : 'missing';
+  const missingParts = parts.filter((p) => !p.inStock);
+  const allMissingOnList = missingParts.length > 0 && missingParts.every((p) => p.onList);
+
+  return {
+    status,
+    inStockCount,
+    totalParts,
+    parts,
+    onList: allMissingOnList,
+  };
 }

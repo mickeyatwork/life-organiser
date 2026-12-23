@@ -15,9 +15,10 @@ import {
 import {
   formatIngredient,
   getIngredientShopName,
+  getIngredientStockSummary,
   matchIngredientInInventory,
-  matchIngredientOnShoppingList,
   scaleIngredientQuantity,
+  splitCompoundIngredient,
 } from '../../lib/recipeParser';
 import { DEFAULT_ITEM_UNIT } from '../../lib/inventoryUtils';
 import { useAuth } from '../../contexts/AuthContext';
@@ -63,17 +64,17 @@ export function RecipeDetailPage() {
     if (!recipe) return [];
     return recipe.ingredients.map((ing) => {
       const shopName = getIngredientShopName(ing);
+      const stock = getIngredientStockSummary(shopName, inventoryItems, shoppingListItems);
       return {
         ing,
         shopName,
-        inStock: matchIngredientInInventory(shopName, inventoryItems),
-        onList: matchIngredientOnShoppingList(shopName, shoppingListItems),
+        stock,
       };
     });
   }, [recipe, inventoryItems, shoppingListItems]);
 
-  const missingFromInventory = ingredientMatches.filter((m) => !m.inStock);
-  const hasSomeInStock = missingFromInventory.length < ingredientMatches.length;
+  const missingFromInventory = ingredientMatches.filter((m) => m.stock.status !== 'in_stock');
+  const hasSomeInStock = ingredientMatches.some((m) => m.stock.status !== 'missing');
 
   if (!recipe) {
     return (
@@ -109,28 +110,38 @@ export function RecipeDetailPage() {
     const toAdd = mode === 'missing' ? missingFromInventory : ingredientMatches;
     if (toAdd.length === 0) return;
 
+    let addedCount = 0;
     for (const { ing, shopName } of toAdd) {
-      const matchedPreset = itemPresets.find(
-        (p) => p.name.trim().toLowerCase() === shopName.toLowerCase(),
-      );
-      const matchedInv = !matchedPreset
-        ? inventoryItems.find((i) => i.name.trim().toLowerCase() === shopName.toLowerCase())
-        : undefined;
-      const scaled = scaleIngredientQuantity(ing.quantity, recipe.servings, activeServings);
-      const amount = scaled && scaled > 0 ? scaled : 1;
-      await addShoppingItem({
-        name: shopName,
-        category: matchedPreset?.category ?? matchedInv?.category ?? 'Other',
-        quantity: amount,
-        unit: ing.unit || matchedPreset?.default_unit || matchedInv?.unit || DEFAULT_ITEM_UNIT,
-        target_storage_area_id:
-          matchedPreset?.default_storage_area_id ?? matchedInv?.storage_area_id ?? null,
-      });
+      const parts = ing.shop_as ? [shopName] : splitCompoundIngredient(shopName);
+      const targetNames =
+        mode === 'missing' && parts.length > 1
+          ? parts.filter((part) => !matchIngredientInInventory(part, inventoryItems))
+          : parts;
+
+      for (const itemName of targetNames) {
+        const matchedPreset = itemPresets.find(
+          (p) => p.name.trim().toLowerCase() === itemName.toLowerCase(),
+        );
+        const matchedInv = !matchedPreset
+          ? inventoryItems.find((i) => i.name.trim().toLowerCase() === itemName.toLowerCase())
+          : undefined;
+        const scaled = scaleIngredientQuantity(ing.quantity, recipe.servings, activeServings);
+        const amount = scaled && scaled > 0 ? scaled : 1;
+        await addShoppingItem({
+          name: itemName,
+          category: matchedPreset?.category ?? matchedInv?.category ?? 'Other',
+          quantity: amount,
+          unit: ing.unit || matchedPreset?.default_unit || matchedInv?.unit || DEFAULT_ITEM_UNIT,
+          target_storage_area_id:
+            matchedPreset?.default_storage_area_id ?? matchedInv?.storage_area_id ?? null,
+        });
+        addedCount += 1;
+      }
     }
     setNotice(
       mode === 'missing'
-        ? `Added ${toAdd.length} missing ingredient(s) to your Shopping List.`
-        : `Added all ${toAdd.length} ingredient(s) to your Shopping List.`,
+        ? `Added ${addedCount} missing ingredient(s) to your Shopping List.`
+        : `Added ${addedCount} ingredient(s) to your Shopping List.`,
     );
   };
 
@@ -254,7 +265,7 @@ export function RecipeDetailPage() {
                 ))}
               </datalist>
               <ul className="space-y-2 text-sm">
-                {ingredientMatches.map(({ ing, inStock, onList }) => {
+                {ingredientMatches.map(({ ing, stock }) => {
                   const isMapping = mappingIngId === ing.id;
                   return (
                     <li key={ing.id} className="space-y-1.5 rounded-xl bg-slate-50 px-3 py-2">
@@ -269,14 +280,39 @@ export function RecipeDetailPage() {
                               <span className="font-semibold text-slate-700">{ing.shop_as}</span>
                             </p>
                           )}
+                          {stock.status === 'partial' && stock.parts.length > 1 && !isMapping && (
+                            <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
+                              {stock.parts.map((part, idx) => (
+                                <span key={`${part.name}-${idx}`} className="inline-flex items-center gap-1">
+                                  {idx > 0 && <span className="text-slate-300">·</span>}
+                                  {part.inStock ? (
+                                    <span className="font-medium text-emerald-700">✓ {part.name}</span>
+                                  ) : part.onList ? (
+                                    <span className="font-medium text-sky-700">
+                                      {part.name} (on list)
+                                    </span>
+                                  ) : (
+                                    <span className="font-medium text-amber-800">
+                                      Missing: {part.name}
+                                    </span>
+                                  )}
+                                </span>
+                              ))}
+                            </p>
+                          )}
                         </div>
                         <div className="flex shrink-0 items-center gap-1">
-                          {inStock && (
+                          {stock.status === 'in_stock' && (
                             <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
                               In stock
                             </span>
                           )}
-                          {!inStock && onList && (
+                          {stock.status === 'partial' && (
+                            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                              {stock.inStockCount}/{stock.totalParts} in stock
+                            </span>
+                          )}
+                          {stock.status === 'missing' && stock.onList && (
                             <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-800">
                               On list
                             </span>
