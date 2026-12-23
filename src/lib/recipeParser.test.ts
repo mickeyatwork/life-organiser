@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   formatIngredient,
   getIngredientShopName,
+  getIngredientStockSummary,
   matchIngredientInInventory,
   matchIngredientOnShoppingList,
   parseIngredientLine,
   parseRecipeText,
   scaleIngredientQuantity,
+  splitCompoundIngredient,
 } from './recipeParser';
 import type { InventoryItem, ShoppingListItem } from '../types/database';
 
@@ -153,6 +155,71 @@ describe('scaling and inventory matching', () => {
       'inv-gp',
     );
     expect(matchIngredientInInventory('pepper', [makeInv('inv-gp', 'Green Pepper')])).toBeNull();
+  });
+
+  it('checks compound ingredients like salt and pepper as separate entities', () => {
+    const makeInv = (id: string, name: string): InventoryItem => ({
+      id,
+      household_id: 'hh-1',
+      storage_area_id: 'area-1',
+      name,
+      category: 'Condiments & Sauces',
+      quantity: 1,
+      unit: 'jars',
+      min_quantity: 0,
+      expires_on: null,
+      barcode: null,
+      notes: null,
+      created_at: '',
+      updated_at: '',
+    });
+
+    const saltAndBlackPepper = [makeInv('inv-salt', 'Sea Salt'), makeInv('inv-pepper', 'Black Pepper')];
+    const saltOnly = [makeInv('inv-salt', 'Sea Salt')];
+
+    expect(splitCompoundIngredient('salt and pepper')).toEqual(['salt', 'pepper']);
+    expect(splitCompoundIngredient('salt & freshly ground black pepper to taste')).toEqual([
+      'salt',
+      'freshly ground black pepper',
+    ]);
+    expect(splitCompoundIngredient('sweet and sour sauce')).toEqual(['sweet and sour sauce']);
+
+    // Both salt and pepper in stock -> matches
+    expect(matchIngredientInInventory('salt and pepper', saltAndBlackPepper)).not.toBeNull();
+    expect(matchIngredientInInventory('salt & pepper', saltAndBlackPepper)).not.toBeNull();
+    expect(
+      matchIngredientInInventory('salt and freshly ground black pepper to taste', saltAndBlackPepper),
+    ).not.toBeNull();
+
+    // Only salt in stock -> not in stock
+    expect(matchIngredientInInventory('salt and pepper', saltOnly)).toBeNull();
+
+    // Compound with green pepper still requires green pepper, not black pepper
+    expect(matchIngredientInInventory('salt and green pepper', saltAndBlackPepper)).toBeNull();
+
+    // Partial stock summary reports 1/2 in stock with per-part breakdown
+    const partial = getIngredientStockSummary('salt and pepper', saltOnly, [
+      {
+        id: 'shop-pepper',
+        household_id: 'hh-1',
+        inventory_item_id: null,
+        target_storage_area_id: null,
+        name: 'Black Pepper',
+        category: 'Condiments & Sauces',
+        quantity: 1,
+        unit: 'jars',
+        is_checked: false,
+        created_at: '',
+        updated_at: '',
+      },
+    ]);
+    expect(partial.status).toBe('partial');
+    expect(partial.inStockCount).toBe(1);
+    expect(partial.totalParts).toBe(2);
+    expect(partial.parts).toEqual([
+      { name: 'salt', inStock: true, onList: false },
+      { name: 'pepper', inStock: false, onList: true },
+    ]);
   });
 
   it('resolves shop_as ingredient overrides and matches shopping list items', () => {
